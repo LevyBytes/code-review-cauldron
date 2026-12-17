@@ -1,0 +1,426 @@
+"""Build a code review plan: which files to review, their change status, rule pages and groups.
+
+Usage:
+  python review_plan.py --repo PATH [--mode workspace|range|commit|tree] [--from REF] [--to REF]
+                        [--commit REF] [--exclude GLOB]... [--include-tests] [--group-size N] [--out FILE]
+
+The plan is JSON. Each reviewable file lists the rule pages from assets/rule-map.json; each left-out file
+has a reason from assets/review-exclusions.json. Secret paths are never opened.
+
+Runs only read-only Git commands (rev-parse, ls-files, diff, merge-base, show) with optional locks and
+fsmonitor turned off, starts them without a console window, uses no network, and writes only --out or
+standard output. --out may not point inside the reviewed folder.
+Exit status: 0 plan written, 1 a Git command failed, 2 bad arguments or unreadable input.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+import review_evidence as evidence
+import review_history as history
+import review_impact
+import review_risk as risk
+RULE_MAP = SKILL / "assets" / "rule-map.json"
+EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+READ_ONLY_GIT = {"rev-parse", "ls-files", "diff", "merge-base", "show"}
+STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "type-changed",
+          "U": "unmerged", "X": "unknown"}
+PROBE = "\x00probe"
+
+
+class GitError(RuntimeError):
+    """A Git command failed; the message holds the command and its error output."""
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """Expand {a,b} alternatives, including nested ones; an unbalanced brace stays literal."""
+    start = pattern.find("{")
+    if start < 0:
+        return [pattern]
+    depth, end = 0, -1
+    for index in range(start, len(pattern)):
+        if pattern[index] == "{":
+            depth += 1
+        elif pattern[index] == "}":
+            depth -= 1
+            if depth == 0:
+                end = index
+                break
+    if end < 0:
+        return [pattern]
+    parts, depth, current = [], 0, ""
+    for char in pattern[start + 1:end]:
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+            continue
+        depth += char == "{"
+        depth -= char == "}"
+        current += char
+    parts.append(current)
+    return [expanded for part in parts for expanded in expand_braces(pattern[:start] + part + pattern[end + 1:])]
+
+
+@lru_cache(maxsize=None)
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    """Translate one brace-free glob: ** crosses folders, * and ? stay within one name."""
+    out, index = [], 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:[^/]*/)*")
+            index += 3
+        elif pattern.startswith("/**", index) and index + 3 == len(pattern):
+            out.append("(?:/.*)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append("[^/]*")
+            index += 1
+        elif pattern[index] == "?":
+            out.append("[^/]")
+            index += 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(out), re.IGNORECASE | re.DOTALL)
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    return any(glob_regex(part).fullmatch(path) for part in expand_braces(pattern))
+
+
+def any_match(patterns: list[str], path: str) -> bool:
+    return any(glob_match(pattern, path) for pattern in patterns)
+
+
+def normalize(path: str) -> str:
+    text = path.replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def is_secret(path: str, exclusions: dict) -> bool:
+    secret = exclusions["secret_paths"]
+    name = PurePosixPath(path).name.lower()
+    if name not in {example.lower() for example in secret["env_file_examples"]}:
+        if name in {item.lower() for item in secret["env_file_names"]}:
+            return True
+        if any(name.startswith(prefix.lower()) for prefix in secret["env_file_prefixes"]):
+            return True
+    return any_match(secret["patterns"], path)
+
+
+def first_line(text: str) -> str:
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def rule_pages(path: str, rule_map: dict, read_head) -> list[str] | None:
+    """Return the first matching rule's pages, or None when only the default applies."""
+    for rule in rule_map["rules"]:
+        if not any_match(rule["patterns"], path):
+            continue
+        prefixes = rule.get("first_line_prefixes")
+        if prefixes and not first_line(read_head(path)).startswith(tuple(prefixes)):
+            continue
+        return list(rule["pages"])
+    return None
+
+
+def classify(path: str, status: str, config: dict, options) -> tuple[str, object]:
+    """Return ("review", pages) or ("excluded", reason) for one path."""
+    exclusions, rule_map = config["exclusions"], config["rule_map"]
+    if is_secret(path, exclusions):
+        return "excluded", "secret path; never opened"
+    for group in exclusions["excluded"]:
+        if group.get("include_flag") == "--include-tests" and options.include_tests:
+            continue
+        if any_match(group["patterns"], path):
+            return "excluded", group["reason"]
+    if any_match(options.exclude, path):
+        return "excluded", "excluded by --exclude"
+    if status == "deleted":
+        return "excluded", "deleted; the old side is context only"
+    pages = rule_pages(path, rule_map, options.read_head)
+    if pages is None:
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix not in {item.lower() for item in exclusions["reviewable_extensions"]}:
+            return "excluded", "not a reviewable file type"
+        pages = list(rule_map["default"])
+    return "review", pages
+
+
+def git(repo: Path, *args: str) -> bytes:
+    if args[0] not in READ_ONLY_GIT:
+        raise ValueError(f"refusing a Git command that is not on the read-only list: {args[0]}")
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C")
+    command = ["git", "--no-pager", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-C", str(repo), *args]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        done = subprocess.run(command, capture_output=True, env=env, creationflags=flags, timeout=300, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise GitError(f"git {' '.join(args)}: {error}") from error
+    if done.returncode != 0:
+        raise GitError(f"git {' '.join(args)}: {done.stderr.decode('utf-8', 'replace').strip()}")
+    return done.stdout
+
+
+def parse_name_status(data: bytes) -> list[dict]:
+    """Parse `--name-status -z` output into path records; renames and copies carry old_path."""
+    fields = [item.decode("utf-8", "surrogateescape") for item in data.split(b"\0") if item]
+    records, index = [], 0
+    while index < len(fields):
+        code = fields[index]
+        letter = code[:1]
+        if letter in {"R", "C"}:
+            records.append({"path": normalize(fields[index + 2]), "status": STATUS[letter],
+                            "old_path": normalize(fields[index + 1])})
+            index += 3
+        else:
+            records.append({"path": normalize(fields[index + 1]), "status": STATUS.get(letter, "unknown")})
+            index += 2
+    return records
+
+
+def parse_paths(data: bytes, status: str) -> list[dict]:
+    return [{"path": normalize(item.decode("utf-8", "surrogateescape")), "status": status}
+            for item in data.split(b"\0") if item]
+
+
+def walk_folder(root: Path, config: dict, options) -> list[dict]:
+    """List files under a folder that is not a Git repository, pruning excluded and secret folders."""
+    records = []
+    for current, folders, files in os.walk(root, followlinks=False):
+        relative = normalize(os.path.relpath(current, root))
+        relative = "" if relative == "." else relative
+        kept = []
+        for folder in sorted(folders):
+            probe = f"{relative}/{folder}/{PROBE}" if relative else f"{folder}/{PROBE}"
+            if folder == ".git" or classify(probe, "existing", config, options)[1] != "not a reviewable file type":
+                continue
+            kept.append(folder)
+        folders[:] = kept
+        for name in sorted(files):
+            records.append({"path": f"{relative}/{name}" if relative else name, "status": "existing"})
+    return records
+
+
+def group_files(paths: list[str], size: int) -> list[list[str]]:
+    by_folder: dict[str, list[str]] = {}
+    for path in sorted(paths):
+        by_folder.setdefault(str(PurePosixPath(path).parent), []).append(path)
+    groups = []
+    for folder in sorted(by_folder):
+        members = by_folder[folder]
+        groups.extend(members[start:start + size] for start in range(0, len(members), size))
+    return groups
+
+
+def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
+    meta: dict = {"mode": options.mode}
+    if options.mode == "tree":
+        try:
+            git(repo, "rev-parse", "--is-inside-work-tree")
+        except GitError:
+            meta["listing"] = "folder walk"
+            return meta, walk_folder(repo, config, options)
+        meta["listing"] = "git ls-files --cached --others --exclude-standard"
+        return meta, parse_paths(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "existing")
+    git(repo, "rev-parse", "--is-inside-work-tree")
+    if options.mode == "workspace":
+        try:
+            base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
+        except GitError:
+            base = EMPTY_TREE
+        meta.update({"base": base, "diff_args": ["diff", "--no-ext-diff", "--no-textconv", "--no-color", base, "--"]})
+        tracked = parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", base, "--"))
+        untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
+        return meta, tracked + untracked
+    if options.mode == "range":
+        target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
+        merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()
+        meta.update({"from": options.from_ref, "to": target, "merge_base": merge_base,
+                     "diff_args": ["diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{merge_base}..{target}", "--"]})
+        return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", merge_base, target, "--"))
+    commit = git(repo, "rev-parse", "--verify", f"{options.commit}^{{commit}}").decode().strip()
+    try:
+        parent = git(repo, "rev-parse", "--verify", f"{commit}^1").decode().strip()
+    except GitError:
+        parent = EMPTY_TREE
+    meta.update({"commit": commit, "parent": parent,
+                 "diff_args": ["show", "--no-ext-diff", "--no-textconv", "--no-color", commit, "--"]})
+    return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", parent, commit, "--"))
+
+
+def load_history(path):
+    if not path:
+        return {}
+    result = json.loads(Path(path).read_text(encoding="utf-8"))
+    if result.get("ok") is not True or not isinstance(result.get("history"), dict):
+        raise ValueError("expected successful coverage output with history")
+    return result["history"]
+
+
+def protected_path(path, exclusions):
+    return not evidence.safe(path) or is_secret(path, exclusions)
+
+
+def build_plan(repo: Path, options) -> dict:
+    config = {"rule_map": json.loads(RULE_MAP.read_text(encoding="utf-8")),
+              "exclusions": json.loads(EXCLUSIONS.read_text(encoding="utf-8"))}
+    options.read_head = lambda path: ""
+    meta, records = collect(repo, options, config)
+    snapshot = meta.get("commit")
+    if options.mode == "range":
+        snapshot = meta["to"]
+    base = meta.get("base") or meta.get("parent") or meta.get("merge_base")
+    protected = lambda path: protected_path(path, config["exclusions"])
+    for auxiliary in (options.graph, options.previous):
+        if auxiliary and Path(auxiliary).resolve().is_relative_to(repo):
+            raise ValueError("use trusted inputs outside the reviewed folder")
+    def read(path, ref=snapshot):
+        return evidence.read(repo, ref, path, git, protected)
+
+    def preview(path):
+        try:
+            return read(path)[:65536].decode("utf-8", "replace")
+        except (ValueError, OSError, RuntimeError):
+            return ""
+
+    options.read_head = preview
+    patterns, skipped = risk.patterns(options.risk_literal)
+    files, excluded = [], []
+    admitted = []
+    for record in sorted(records, key=lambda record: (record["path"], record["status"])):
+        if any(protected(record[field]) for field in ("path", "old_path") if field in record):
+            excluded.append({**record, "reason": "secret or unsafe path; never opened"})
+        else:
+            admitted.append(record)
+    inventory = risk.inventory(admitted)
+    for row, record in zip(inventory, admitted):
+        verdict, value = classify(record["path"], record["status"], config, options)
+        if verdict != "review":
+            row["reason"] = value
+            excluded.append({**record, "reason": value})
+            continue
+        item = {**record, "pages": value, "changed": []}
+        files.append(item)
+        try:
+            data = read(record["path"])
+            new = evidence.lines(data)
+            item["sha256"] = evidence.digest(data)
+            if options.mode != "tree":
+                before = b"" if record["status"] in ("added", "untracked") else read(
+                    record.get("old_path", record["path"]), base)
+                item["base_sha256"] = evidence.digest(before)
+                changes, item["changed"], complete = evidence.delta(evidence.lines(before), new)
+                if not complete:
+                    raise ValueError
+                item["removed"] = []
+                for side, number, _ in changes:
+                    if side == "old":
+                        if item["removed"] and item["removed"][-1][1] == number - 1:
+                            item["removed"][-1][1] = number
+                        else:
+                            item["removed"].append([number, number])
+                risk.scan(row, changes, patterns)
+        except (ValueError, OSError, RuntimeError):
+            risk.signal(row, "unavailable")
+    files.sort(key=lambda item: (item["path"], item["status"]))
+    excluded.sort(key=lambda item: (item["path"], item["status"]))
+    plan = {"schema_version": 2, "repo": str(repo), **meta, "files": files, "excluded": excluded,
+            "snapshot": snapshot, "risk_inventory": inventory, "skipped_patterns": skipped,
+            "groups": group_files([item["path"] for item in files], options.group_size),
+            "counts": {"files": len(files), "excluded": len(excluded)}}
+    paths = [r["path"] for r in admitted]
+    plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths, protected, read)
+    rules = {str(p.relative_to(SKILL)): evidence.digest(p.read_bytes())
+             for folder in ("scripts", "assets", "references")
+             for p in (SKILL / folder).rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".json")}
+    rules["SKILL.md"] = evidence.digest((SKILL / "SKILL.md").read_bytes())
+    settings = [options.exclude, options.include_tests, options.group_size, options.risk_literal, options.context_key]
+    plan["fingerprint"] = history.fingerprint(plan, settings, rules)
+    previous = load_history(options.previous)
+    plan["previous_digest"] = evidence.digest(previous)
+    plan["reuse"] = history.reuse(plan, previous)
+    return plan
+
+
+def parse_args(argv: list[str]):
+    parser = argparse.ArgumentParser(description="Build a code review plan from read-only Git data.")
+    parser.add_argument("--repo", required=True, help="repository or folder to review")
+    parser.add_argument("--mode", choices=["workspace", "range", "commit", "tree"], default="workspace")
+    parser.add_argument("--from", dest="from_ref", help="range mode: the branch or commit the change starts from")
+    parser.add_argument("--to", help="range mode: the target; defaults to HEAD")
+    parser.add_argument("--commit", help="commit mode: the commit to review")
+    parser.add_argument("--exclude", action="append", default=[], help="extra glob to leave out; repeatable")
+    parser.add_argument("--include-tests", action="store_true", help="review test code and fixtures too")
+    parser.add_argument("--group-size", type=int, default=10, help="most files per group (default 10)")
+    parser.add_argument("--risk-literal", action="append", default=[], help="owner supplied literal substring")
+    parser.add_argument("--graph", help="local dependency graph JSON")
+    parser.add_argument("--previous", help="prior successful coverage result")
+    parser.add_argument("--context-key", default="", help="version of external review instructions")
+    parser.add_argument("--out", help="write the plan here instead of standard output")
+    options = parser.parse_args(argv)
+    if options.mode == "range" and not options.from_ref:
+        parser.error("--mode range needs --from")
+    if options.mode == "commit" and not options.commit:
+        parser.error("--mode commit needs --commit")
+    if options.group_size < 1:
+        parser.error("--group-size must be at least 1")
+    for name in ("from_ref", "to", "commit"):
+        value = getattr(options, name)
+        if value is not None and (not value or value.startswith("-") or any(c in value for c in "\0\r\n")):
+            parser.error(f"not a usable Git revision: {value!r}")
+    options.exclude = [normalize(item) for item in options.exclude]
+    return options
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        options = parse_args(sys.argv[1:] if argv is None else argv)
+    except SystemExit as error:
+        return 0 if error.code == 0 else 2
+    repo = Path(options.repo).resolve()
+    if not repo.is_dir():
+        print(f"not a folder: {repo}", file=sys.stderr)
+        return 2
+    if options.out:
+        out = Path(options.out).resolve()
+        if out == repo or repo in out.parents:
+            print(f"refusing to write the plan inside the reviewed folder: {out}", file=sys.stderr)
+            return 2
+    try:
+        plan = build_plan(repo, options)
+    except GitError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        print("invalid review inputs or unavailable rules", file=sys.stderr)
+        return 2
+    text = json.dumps(plan, indent=1, ensure_ascii=False) + "\n"
+    if options.out:
+        Path(options.out).write_text(text, encoding="utf-8", newline="\n")
+        print(json.dumps({"out": str(Path(options.out).resolve()), **plan["counts"]}))
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

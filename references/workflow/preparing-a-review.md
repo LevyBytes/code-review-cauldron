@@ -17,7 +17,7 @@ A range compares the merge base with the target, so it leaves out staged, unstag
 python "<skill>/scripts/review_plan.py" --repo "<repository>" --mode range --from main --out "<work folder>/plan.json"
 ```
 
-The planner runs read-only Git commands (`rev-parse`, `ls-files`, `diff`, `merge-base`, `show`) with optional locks and the file system monitor off. It pins the range target, reads old and new source for comparison and writes only the requested plan outside the repository. Keep all review records and auxiliary inputs in a trusted folder outside the review. Run `review_plan.py --help` for every option.
+The planner runs read-only Git commands (`rev-parse`, `ls-files`, `diff`, `merge-base`, `show`) with optional locks and the file system monitor off. It pins the range target, reads old and new source for comparison and writes only the requested plan outside the repository. Keep all review records and auxiliary inputs in a trusted folder outside the review. Run [`review_plan.py --help`](../../scripts/review_plan.py) for every option.
 
 ## Review the risk inventory
 
@@ -45,7 +45,7 @@ Treat `reuse` as advice. Only consider unchanged or equivalent results after che
 
 ## Leave these out
 
-The planner drops these files and records why; the exclusion list holds every pattern.
+The planner drops these files and records why; [the exclusion list](../../assets/review-exclusions.json) holds every pattern.
 
 - Secret paths: `.env` and `.env.*` files other than `.env.example`, `.env.sample` and `.env.template`; `.ssh/` and `secrets/` folders; private keys and certificates (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`); `.netrc`, `.npmrc`, `.pypirc` and `.dockercfg`. Never open them, not even to confirm what they hold.
 - Test code and fixtures: `*_test.go`, `test_*.py`, `*.spec.ts`, `__tests__/`, `src/test/java/`, Rust `tests/` and `benches/`, snapshots and `testdata/`. Include them with `--include-tests` when the owner asks.
@@ -68,7 +68,7 @@ PR-Agent's [reviewer instructions](../pr-agent-guidance/reviewer-instructions.md
 
 ## Match files to rule pages
 
-The planner writes each file's rule pages from the rule map into the plan; the same steps work by hand.
+The planner writes each file's rule pages from [the rule map](../../assets/rule-map.json) into the plan; the same steps work by hand.
 
 - Entries are tried in order and the first match wins, so a specific pattern such as `.github/workflows/**/*.yml` sits above the general `**/*.{yaml,yml}`.
 - Patterns are globs over the repository-relative path with `/` separators, compared without regard to case: `**` crosses folders, `*` stays inside one name, `?` matches one character, and `{a,b}` lists alternatives.

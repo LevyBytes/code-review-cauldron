@@ -4,7 +4,7 @@
 
 Code Review Cauldron helps Claude Code, Codex and other coding agents review a change against rules for the files it touches. It combines 70 rule documents from [Open Code Review](https://github.com/alibaba/open-code-review) with review prompts from that project and [PR-Agent](https://github.com/The-PR-Agent/pr-agent). You can use the bundled references without installing either tool.
 
-**Status: early draft.** The reference library is ready for manual reviews. The planner and coverage checker are not included in this release. The workflow pages also describe those upcoming commands.
+**Status: early draft.** The planner can now select rules and flag changes for investigation. The coverage checker is still pending.
 
 [Try a review](#use) · [Browse the rules](#whats-inside) · [Check the sources](references/source-provenance.md)
 
@@ -207,7 +207,7 @@ For a focused review, try one of these questions.
 | Which findings still hold after checking the surrounding code? | [Checking findings](references/workflow/running-the-review.md) |
 | How should I describe the change and its risks in a pull request? | [Review reports and PR descriptions](references/workflow/report-format.md) |
 
-For a manual review, choose the relevant rule pages below. Compare the files the agent lists with the original diff to spot omissions.
+[Preparing a review](references/workflow/preparing-a-review.md) covers workspace changes, branch comparisons, individual commits and entire folders. The local commands require Python 3.12 or later. Change reviews also require Git.
 
 ## What's inside
 
@@ -234,7 +234,13 @@ For a manual review, choose the relevant rule pages below. Compare the files the
 | Hardware description | 2 | [Verilog and SystemVerilog](references/hardware-description/verilog.md), [VHDL](references/hardware-description/vhdl.md) |
 | [General checks](references/general-checks.md) | 1 | Files no rule page covers |
 
-See the [evaluation guide](evals/EVALS.md) for nine activation cases and nine review tasks. Model evaluations have not been run.
+| File or folder | Contents |
+| --- | --- |
+| `scripts/review_plan.py` | Lists the files of a workspace change, branch range, commit or whole folder with read-only Git, leaves out secrets, tests, generated, vendored and build files with reasons, names each file's rule pages and groups related files. |
+| `assets/rule-map.json` | 70 path rules that pick the rule pages for a file, including the first-line test that tells Objective-C `.m` files from MATLAB. |
+| `assets/review-exclusions.json` | Secret paths, 136 exclusion patterns in five groups, and 156 reviewable file extensions. |
+| `assets/licenses/` | The MIT License text that PR-Agent's material requires. |
+| `evals/` | Nine activation cases and nine task cases. [Evaluation instructions](evals/EVALS.md) explain how to score them. Model evaluations have not been run. |
 
 ## When agents load this skill
 
