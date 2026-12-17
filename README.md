@@ -1,8 +1,8 @@
-# Code Review Cauldron Agent Skill
-
 ![Code Review Cauldron](assets/crcauldron.png)
 
-Code Review Cauldron helps Claude Code, Codex and other coding agents review a change against rules for the files it touches. It combines 70 rule documents from [Open Code Review](https://github.com/alibaba/open-code-review) with review prompts from that project and [PR-Agent](https://github.com/The-PR-Agent/pr-agent). You can use the bundled references without installing either tool.
+**Everything goes in the pot.** Code Review Cauldron is a shared collection of code review rules, prompts and lessons from real bugs. When a bug slips through review, you can [share the check that would have caught it](#contributing) so the next reviewer knows what to look for.
+
+Claude Code, Codex and other coding agents can draw on 70 rule documents from [Open Code Review](https://github.com/alibaba/open-code-review) and review prompts from both that project and [PR-Agent](https://github.com/The-PR-Agent/pr-agent). The skill selects rules for the files that changed. You can use it without installing either upstream tool.
 
 **Status: early draft.** The planner can now select rules and flag changes for investigation. The coverage checker is still pending.
 
@@ -236,7 +236,7 @@ For a focused review, try one of these questions.
 
 | File or folder | Contents |
 | --- | --- |
-| `scripts/review_plan.py` | Lists the files of a workspace change, branch range, commit or whole folder with read-only Git, leaves out secrets, tests, generated, vendored and build files with reasons, names each file's rule pages and groups related files. |
+| `scripts/review_plan.py` | Groups files and selects review rules. Secret exclusions match known paths only. Credentials in other files can still be read. Add each additional credential path with `--exclude` before planning. |
 | `assets/rule-map.json` | 70 path rules that pick the rule pages for a file, including the first-line test that tells Objective-C `.m` files from MATLAB. |
 | `assets/review-exclusions.json` | Secret paths, 136 exclusion patterns in five groups, and 156 reviewable file extensions. |
 | `assets/licenses/` | The MIT License text that PR-Agent's material requires. |
@@ -254,7 +254,11 @@ Longer documents are split at section headings, so 70 source documents yield 79 
 
 ## Contributing
 
-Pull requests are accepted from approved contributors only. To propose a change, open an issue describing it. The maintainer reviews the issue and your GitHub account before approving or declining the request. The same process applies to new maintainers.
+Anyone can [open an issue](https://github.com/LevyBytes/code-review-cauldron/issues/new) to suggest a check, improve a prompt or point out a false alarm. A small example is enough to start. What did the reviewer miss, and when would the same code be safe?
+
+For example, a Python function that appends to a default list can leak one caller’s data into the next call. A useful review rule explains how to spot the mutation and why a fresh list created inside the function avoids the problem. See the [Python rules](references/application-languages/python.md) for the existing check.
+
+If you know which page should change, link it and the relevant documentation. The maintainer reviews your issue and GitHub account and replies in the issue. Once approved, you can open a pull request that links back to the issue. New maintainers follow the same approval process.
 
 See the [contribution guide](.github/CONTRIBUTING.md). Please report vulnerabilities privately through the [security policy](SECURITY.md).
 

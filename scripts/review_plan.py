@@ -7,7 +7,7 @@ Usage:
 The plan is JSON. Each reviewable file lists the rule pages from assets/rule-map.json; each left-out file
 has a reason from assets/review-exclusions.json. Secret paths are never opened.
 
-Runs only read-only Git commands (rev-parse, ls-files, diff, merge-base, show) with optional locks and
+Runs only read-only Git operations with optional locks and
 fsmonitor turned off, starts them without a console window, uses no network, and writes only --out or
 standard output. --out may not point inside the reviewed folder.
 Exit status: 0 plan written, 1 a Git command failed, 2 bad arguments or unreadable input.
@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
@@ -31,8 +32,8 @@ import review_impact
 import review_risk as risk
 RULE_MAP = SKILL / "assets" / "rule-map.json"
 EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 READ_ONLY_GIT = {"rev-parse", "ls-files", "diff", "merge-base", "show"}
+PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "type-changed",
           "U": "unmerged", "X": "unknown"}
 PROBE = "\x00probe"
@@ -165,14 +166,18 @@ def classify(path: str, status: str, config: dict, options) -> tuple[str, object
     return "review", pages
 
 
-def git(repo: Path, *args: str) -> bytes:
-    if args[0] not in READ_ONLY_GIT:
+def git(repo: Path, *args: str, stdin=b"") -> bytes:
+    if args[0] not in READ_ONLY_GIT and args not in {
+        ("hash-object", "-t", "tree", "--stdin"), ("config", "--null", "--name-only", "--list"),
+        ("check-attr", "-z", "--stdin", "filter")
+    } and args[:2] != ("cat-file", "commit"):
         raise ValueError(f"refusing a Git command that is not on the read-only list: {args[0]}")
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C")
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C",
+               GIT_NO_LAZY_FETCH="1")
     command = ["git", "--no-pager", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-C", str(repo), *args]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        done = subprocess.run(command, capture_output=True, env=env, creationflags=flags, timeout=300, check=False)
+        done = subprocess.run(command, input=stdin, capture_output=True, env=env, creationflags=flags, timeout=300, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GitError(f"git {' '.join(args)}: {error}") from error
     if done.returncode != 0:
@@ -188,17 +193,17 @@ def parse_name_status(data: bytes) -> list[dict]:
         code = fields[index]
         letter = code[:1]
         if letter in {"R", "C"}:
-            records.append({"path": normalize(fields[index + 2]), "status": STATUS[letter],
-                            "old_path": normalize(fields[index + 1])})
+            records.append({"path": fields[index + 2], "status": STATUS[letter],
+                            "old_path": fields[index + 1]})
             index += 3
         else:
-            records.append({"path": normalize(fields[index + 1]), "status": STATUS.get(letter, "unknown")})
+            records.append({"path": fields[index + 1], "status": STATUS.get(letter, "unknown")})
             index += 2
     return records
 
 
 def parse_paths(data: bytes, status: str) -> list[dict]:
-    return [{"path": normalize(item.decode("utf-8", "surrogateescape")), "status": status}
+    return [{"path": item.decode("utf-8", "surrogateescape"), "status": status}
             for item in data.split(b"\0") if item]
 
 
@@ -206,7 +211,7 @@ def walk_folder(root: Path, config: dict, options) -> list[dict]:
     """List files under a folder that is not a Git repository, pruning excluded and secret folders."""
     records = []
     for current, folders, files in os.walk(root, followlinks=False):
-        relative = normalize(os.path.relpath(current, root))
+        relative = Path(current).relative_to(root).as_posix()
         relative = "" if relative == "." else relative
         kept = []
         for folder in sorted(folders):
@@ -231,40 +236,69 @@ def group_files(paths: list[str], size: int) -> list[list[str]]:
     return groups
 
 
+def empty_tree(repo):
+    return git(repo, "hash-object", "-t", "tree", "--stdin").decode().strip()
+
+
+def workspace_exclusions(repo, config, options):
+    tracked = git(repo, "ls-files", "-z", "--cached")
+    keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
+    drivers = {key[7:key.rindex(b".")] for key in keys
+               if key.startswith(b"filter.") and key.endswith((b".clean", b".process"))}
+    if drivers:
+        attrs = git(repo, "check-attr", "-z", "--stdin", "filter", stdin=tracked).split(b"\0")
+        if drivers.intersection(attrs[2::3]):
+            raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
+    # Even a name-only worktree diff may compare bytes when stat data changed.
+    return [":(exclude,literal)" + item["path"] for item in parse_paths(tracked, "existing")
+            if protected_path(item["path"], config["exclusions"]) or any_match(options.exclude, item["path"])]
+
+
+def inside_checkout(repo):
+    return any((p / ".git").exists() for p in (repo, *repo.parents))
+
+
 def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
     meta: dict = {"mode": options.mode}
+    try:
+        prefix = git(repo, "rev-parse", "--show-prefix")
+    except GitError:
+        if options.mode != "tree" or inside_checkout(repo):
+            raise
+        meta["listing"] = "folder walk"
+        return meta, walk_folder(repo, config, options)
+    if prefix.rstrip(b"\r\n"):
+        raise GitError("--repo must name the Git worktree root")
     if options.mode == "tree":
-        try:
-            git(repo, "rev-parse", "--is-inside-work-tree")
-        except GitError:
-            meta["listing"] = "folder walk"
-            return meta, walk_folder(repo, config, options)
         meta["listing"] = "git ls-files --cached --others --exclude-standard"
         return meta, parse_paths(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "existing")
-    git(repo, "rev-parse", "--is-inside-work-tree")
     if options.mode == "workspace":
         try:
             base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
         except GitError:
-            base = EMPTY_TREE
-        meta.update({"base": base, "diff_args": ["diff", "--no-ext-diff", "--no-textconv", "--no-color", base, "--"]})
-        tracked = parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", base, "--"))
+            base = empty_tree(repo)
+        excluded = workspace_exclusions(repo, config, options)
+        meta.update({"base": base, "diff_args": [*PATCH, base, "--"]})
+        tracked = parse_name_status(git(repo, *PATCH, "--name-status", "-z", base, "--", *excluded))
         untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
         return meta, tracked + untracked
     if options.mode == "range":
         target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
         merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()
         meta.update({"from": options.from_ref, "to": target, "merge_base": merge_base,
-                     "diff_args": ["diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{merge_base}..{target}", "--"]})
-        return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", merge_base, target, "--"))
+                     "diff_args": [*PATCH, merge_base, target, "--"]})
+        return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames=100%", merge_base, target, "--"))
     commit = git(repo, "rev-parse", "--verify", f"{options.commit}^{{commit}}").decode().strip()
     try:
         parent = git(repo, "rev-parse", "--verify", f"{commit}^1").decode().strip()
     except GitError:
-        parent = EMPTY_TREE
+        headers = git(repo, "cat-file", "commit", commit).split(b"\n\n", 1)[0]
+        if any(line.startswith(b"parent ") for line in headers.splitlines()):
+            raise GitError("first parent unavailable locally; cannot inventory this commit") from None
+        parent = empty_tree(repo)
     meta.update({"commit": commit, "parent": parent,
-                 "diff_args": ["show", "--no-ext-diff", "--no-textconv", "--no-color", commit, "--"]})
-    return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames", parent, commit, "--"))
+                 "diff_args": [*PATCH, parent, commit, "--"]})
+    return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames=100%", parent, commit, "--"))
 
 
 def load_history(path):
@@ -290,15 +324,17 @@ def build_plan(repo: Path, options) -> dict:
         snapshot = meta["to"]
     base = meta.get("base") or meta.get("parent") or meta.get("merge_base")
     protected = lambda path: protected_path(path, config["exclusions"])
+    def blocked(path):
+        return protected(path) or any_match(options.exclude, path)
     for auxiliary in (options.graph, options.previous):
         if auxiliary and Path(auxiliary).resolve().is_relative_to(repo):
             raise ValueError("use trusted inputs outside the reviewed folder")
     def read(path, ref=snapshot):
-        return evidence.read(repo, ref, path, git, protected)
+        return evidence.read(repo, ref, path, git, blocked)
 
     def preview(path):
         try:
-            return read(path)[:65536].decode("utf-8", "replace")
+            return read(path)[:65536].decode("utf-8-sig", "replace")
         except (ValueError, OSError, RuntimeError):
             return ""
 
@@ -309,6 +345,8 @@ def build_plan(repo: Path, options) -> dict:
     for record in sorted(records, key=lambda record: (record["path"], record["status"])):
         if any(protected(record[field]) for field in ("path", "old_path") if field in record):
             excluded.append({**record, "reason": "secret or unsafe path; never opened"})
+        elif "old_path" in record and blocked(record["old_path"]):
+            excluded.append({**record, "reason": "old path excluded by --exclude"})
         else:
             admitted.append(record)
     inventory = risk.inventory(admitted)
@@ -348,7 +386,7 @@ def build_plan(repo: Path, options) -> dict:
             "groups": group_files([item["path"] for item in files], options.group_size),
             "counts": {"files": len(files), "excluded": len(excluded)}}
     paths = [r["path"] for r in admitted]
-    plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths, protected, read)
+    plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths, blocked, read)
     rules = {str(p.relative_to(SKILL)): evidence.digest(p.read_bytes())
              for folder in ("scripts", "assets", "references")
              for p in (SKILL / folder).rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".json")}
@@ -391,6 +429,19 @@ def parse_args(argv: list[str]):
     return options
 
 
+def write_plan(path, text):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", newline="\n",
+                                         delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(text)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         options = parse_args(sys.argv[1:] if argv is None else argv)
@@ -401,8 +452,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not a folder: {repo}", file=sys.stderr)
         return 2
     if options.out:
-        out = Path(options.out).resolve()
-        if out == repo or repo in out.parents:
+        out = Path(options.out)
+        # Replacement changes the directory entry even if its symlink target is outside.
+        if out.parent.resolve().is_relative_to(repo) or out.resolve().is_relative_to(repo):
             print(f"refusing to write the plan inside the reviewed folder: {out}", file=sys.stderr)
             return 2
     try:
@@ -413,9 +465,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         print("invalid review inputs or unavailable rules", file=sys.stderr)
         return 2
-    text = json.dumps(plan, indent=1, ensure_ascii=False) + "\n"
+    text = json.dumps(plan, indent=1) + "\n"
     if options.out:
-        Path(options.out).write_text(text, encoding="utf-8", newline="\n")
+        try:
+            write_plan(Path(options.out), text)
+        except OSError as error:
+            print(f"cannot write plan: {error}", file=sys.stderr)
+            return 2
         print(json.dumps({"out": str(Path(options.out).resolve()), **plan["counts"]}))
     else:
         sys.stdout.write(text)

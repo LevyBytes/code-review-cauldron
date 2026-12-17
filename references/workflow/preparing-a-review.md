@@ -17,7 +17,7 @@ A range compares the merge base with the target, so it leaves out staged, unstag
 python "<skill>/scripts/review_plan.py" --repo "<repository>" --mode range --from main --out "<work folder>/plan.json"
 ```
 
-The planner runs read-only Git commands (`rev-parse`, `ls-files`, `diff`, `merge-base`, `show`) with optional locks and the file system monitor off. It pins the range target, reads old and new source for comparison and writes only the requested plan outside the repository. Keep all review records and auxiliary inputs in a trusted folder outside the review. Run [`review_plan.py --help`](../../scripts/review_plan.py) for every option.
+Supply the Git worktree root or a standalone folder in tree mode. The planner disables lazy fetching, optional locks and the file system monitor. It refuses workspace comparison when a tracked path uses a configured clean or process filter. Range and commit comparisons recognize exact renames only. Workspace moves can appear as separate deletions and additions. Tracked protected paths are omitted before workspace comparison. Keep review records outside the repository. Run [`review_plan.py --help`](../../scripts/review_plan.py) for every option.
 
 ## Review the risk inventory
 
@@ -60,7 +60,7 @@ Extra patterns from the owner go in `--exclude`, one glob per use.
 
 ## Read the diffs
 
-Use the Git commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Where it refers to Step 1 and the preview output, read the plan: its `mode`, `from`, `to`, `commit` and `merge_base` fill the commands. Every command there is read-only.
+For review and PR descriptions, use the plan's `diff_args` in place of the example commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Set `GIT_NO_LAZY_FETCH=1`, disable the file system monitor and append only the selected, admitted literal path after `--`. Commit mode compares the first parent with the commit, including merges. Only a root commit uses the empty tree. If the parent is unavailable, report the missing comparison. Read untracked files separately.
 
 PR-Agent's [reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) state the rule for what the review reads:
 

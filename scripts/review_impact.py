@@ -5,6 +5,8 @@ from pathlib import Path
 
 from review_evidence import digest, safe, LIMIT
 
+MAX_ENTRIES = 100_000
+
 
 def impact(graph, groups, paths, protected, read):
     if not graph:
@@ -28,15 +30,22 @@ def impact(graph, groups, paths, protected, read):
         if not nodes or len(nodes) > 10000 or any(not safe(n) or protected(n) for n in nodes):
             raise ValueError
         rows, relevant = {}, set()
+        remaining = MAX_ENTRIES
         for path in paths:
             if path not in nodes:
                 rows[path] = {"reach": "unknown"}
                 continue
+            remaining -= len(reverse[path])
+            if remaining < 0:
+                return {"state": "unusable"}
             seen, pending = {path}, [path]
             while pending:
                 node = pending.pop()
                 for neighbor in reverse[node]:
                     if neighbor not in seen:
+                        remaining -= 1
+                        if remaining < 0:
+                            return {"state": "unusable"}
                         seen.add(neighbor)
                         pending.append(neighbor)
             consumers = seen - {path}
@@ -45,6 +54,9 @@ def impact(graph, groups, paths, protected, read):
                 node = pending.pop()
                 for neighbor in edges.get(node, []):
                     if neighbor not in dependencies:
+                        remaining -= 1
+                        if remaining < 0:
+                            return {"state": "unusable"}
                         dependencies.add(neighbor)
                         pending.append(neighbor)
             dependencies.remove(path)
@@ -58,7 +70,11 @@ def impact(graph, groups, paths, protected, read):
             for path in group:
                 for key in ("consumers", "dependencies"):
                     context.update(rows[path].get(key, []))
-            routes.append(sorted(context - set(group)))
+            context.difference_update(group)
+            remaining -= len(context)
+            if remaining < 0:
+                return {"state": "unusable"}
+            routes.append(sorted(context))
         hashes = {}
         for path in sorted(relevant - set(paths)):
             try:

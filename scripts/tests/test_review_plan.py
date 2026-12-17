@@ -9,6 +9,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "review_plan.py"
 SPEC = importlib.util.spec_from_file_location("review_plan", SCRIPT)
@@ -108,7 +109,9 @@ class Listing(unittest.TestCase):
         self.assertEqual(records[0], {"path": "src/a.py", "status": "modified"})
         self.assertEqual(records[1], {"path": "new/b.go", "status": "renamed", "old_path": "old/b.go"})
         self.assertEqual(records[2]["status"], "deleted")
-        self.assertEqual(records[3]["path"], "src/c.rs")
+        self.assertEqual(records[3]["path"], r"src\c.rs")
+        self.assertFalse(review_plan.evidence.safe(records[3]["path"]))
+        self.assertEqual(review_plan.parse_paths(b"src\\c.rs\0", "added"), [records[3]])
 
     def test_folder_walk_prunes_excluded_and_secret_folders(self):
         config = {"rule_map": json.loads(review_plan.RULE_MAP.read_text(encoding="utf-8")),
@@ -125,6 +128,110 @@ class Listing(unittest.TestCase):
         paths = [f"src/f{number:02d}.py" for number in range(12)] + ["lib/x.py"]
         groups = review_plan.group_files(paths, 10)
         self.assertEqual([len(group) for group in groups], [1, 10, 2])
+
+
+class PlanningBoundaries(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name).resolve()
+        self.config = {"exclusions": json.loads(review_plan.EXCLUSIONS.read_text(encoding="utf-8"))}
+        self.options = review_plan.parse_args(["--repo", str(self.repo)])
+
+    def test_graph_budget_counts_group_context(self):
+        graph = self.repo / "graph.json"
+        graph.write_text('{"dependencies":{"a":["b"],"b":["c"]}}', encoding="utf-8")
+        def run(budget):
+            with patch.object(review_plan.review_impact, "MAX_ENTRIES", budget):
+                return review_plan.review_impact.impact(graph, [["a"], ["b"]], ["a", "b"],
+                                                        lambda p: False, lambda p: b"")
+        self.assertEqual(run(9)["state"], "available")
+        for budget in (1, 4, 8):
+            self.assertEqual(run(budget), {"state": "unusable"})
+
+    def test_git_environment_and_hash_only(self):
+        with patch.object(review_plan.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout=b"f"*64+b"\n")) as run:
+            self.assertEqual(review_plan.empty_tree(self.repo), "f"*64)
+            self.assertEqual(run.call_args.args[0][-4:], ["hash-object", "-t", "tree", "--stdin"])
+            self.assertEqual(run.call_args.kwargs["input"], b"")
+            review_plan.git(self.repo, "show", "HEAD:a.py")
+            self.assertEqual(run.call_args.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
+            with self.assertRaises(ValueError):
+                review_plan.git(self.repo, "hash-object", "-w", "--stdin")
+
+    def test_commit_comparison(self):
+        self.options.mode, self.options.commit = "commit", "HEAD"
+        missing = review_plan.GitError("unavailable")
+        with patch.object(review_plan, "git") as git:
+            git.side_effect = [b"\n", b"child", b"first", b"M\0a.py\0"]
+            meta, files = review_plan.collect(self.repo, self.options, self.config)
+            self.assertEqual(meta["diff_args"][0], "diff")
+            self.assertEqual(meta["diff_args"][-3:], ["first", "child", "--"])
+            self.assertIn("--find-renames=100%", git.call_args.args)
+            self.assertEqual(files[0]["status"], "modified")
+            git.side_effect = [b"\n", b"child", missing, b"tree t\nparent p\n\nmsg"]
+            with self.assertRaisesRegex(review_plan.GitError, "parent unavailable"):
+                review_plan.collect(self.repo, self.options, self.config)
+            git.side_effect = [b"\n", b"root", missing, b"tree t\n\nparent text", b"e"*64, b""]
+            meta, _ = review_plan.collect(self.repo, self.options, self.config)
+            self.assertEqual(meta["parent"], "e"*64)
+
+    def test_workspace_preflight(self):
+        with patch.object(review_plan, "git") as git:
+            for driver in (b"clean", b"process"):
+                git.side_effect = [b"\n", b"base", b"x.py\0", b"filter.x."+driver+b"\0", b"x.py\0filter\0x\0"]
+                with self.assertRaisesRegex(review_plan.GitError, "conversion filter"):
+                    review_plan.collect(self.repo, self.options, self.config)
+                self.assertEqual(git.call_args.args[1], "check-attr")
+            git.side_effect = [b"\n", review_plan.GitError(), b"e"*64, b".env\0x.py\0",
+                               b"filter.other.clean\0", b"x.py\0filter\0unspecified\0", b"", b""]
+            meta, _ = review_plan.collect(self.repo, self.options, self.config)
+            self.assertEqual(meta["base"], "e"*64)
+            diff = git.call_args_list[-2].args
+            self.assertIn("--no-renames", diff)
+            self.assertIn(":(exclude,literal).env", diff)
+
+    def test_nested_repository_scope(self):
+        with patch.object(review_plan, "git", return_value=b"src/\n"):
+            for mode in ("workspace", "tree", "commit", "range"):
+                self.options.mode = mode
+                with self.assertRaisesRegex(review_plan.GitError, "worktree root"):
+                    review_plan.collect(self.repo, self.options, self.config)
+
+    def test_bom_preview(self):
+        with patch.object(review_plan, "collect", return_value=({"mode": "tree"}, [
+                {"path": "plain.m", "status": "existing"}, {"path": "bom.m", "status": "existing"}])):
+            self.options.mode = "tree"
+            for name, encoding in (("plain.m", "utf-8"), ("bom.m", "utf-8-sig")):
+                (self.repo / name).write_text("#import <Foundation/Foundation.h>", encoding=encoding)
+            files = review_plan.build_plan(self.repo, self.options)["files"]
+            self.assertEqual(files[0]["pages"], files[1]["pages"])
+            self.assertIn("objective-c", str(files[0]["pages"]))
+
+    def test_output_entry_inside_repo_with_outside_target(self):
+        out = self.repo / "plan.json"
+        resolve = Path.resolve
+        def resolve_target(path):
+            return self.repo.parent / "outside.json" if path == out else resolve(path)
+        with patch.object(Path, "resolve", resolve_target), patch.object(review_plan, "build_plan") as build:
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(review_plan.main(["--repo", str(self.repo), "--out", str(out)]), 2)
+            build.assert_not_called()
+
+    def test_hardlinked_output(self):
+        source = self.repo / "source"
+        source.write_bytes(b"original")
+        out = self.repo / "plan.json"
+        out.hardlink_to(source)
+        review_plan.write_plan(out, "new")
+        self.assertEqual(source.read_bytes(), b"original")
+        self.assertEqual(out.read_bytes(), b"new")
+        with patch.object(review_plan.os, "replace", side_effect=OSError):
+            with self.assertRaises(OSError):
+                review_plan.write_plan(out, "failed")
+        self.assertEqual(out.read_bytes(), b"new")
+        self.assertEqual(len(list(self.repo.iterdir())), 2)
 
 
 class CommandLine(unittest.TestCase):
