@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Python", "file": "references/application-languages/python.md", "summary": "Open when reviewing Python modules, stubs or notebooks for mutable defaults, None handling, exception scope, async blocking or unsafe deserialization.", "keywords": ["python", ".py", ".ipynb", "asyncio", "pickle"]},
+    {"topic": "JavaScript and TypeScript", "file": "references/application-languages/javascript-and-typescript.md", "summary": "Open when reviewing JavaScript, TypeScript or React code for loose equality, any types, hook rules, effect cleanup, async errors or XSS sinks.", "keywords": ["javascript", "typescript", "react", "hooks", "innerHTML"]},
+    {"topic": "Java", "file": "references/application-languages/java.md", "summary": "Open when reviewing Java classes for condition logic, null dereferences, queries in loops or thread-safety defects.", "keywords": ["java", "NPE", "N+1", "thread safety"]},
+    {"topic": "Kotlin null safety and collections", "file": "references/application-languages/kotlin-null-safety-and-collections.md", "summary": "Open when reviewing Kotlin code for null safety, dead code, expression conciseness or collection operation chains.", "keywords": ["kotlin", "null safety", "!!", "collections"]},
+    {"topic": "Kotlin coroutines, design and interop", "file": "references/application-languages/kotlin-coroutines-design-and-interop.md", "summary": "Open when reviewing Kotlin coroutines, class and object design, resources and scope functions, performance pitfalls or Java interoperability.", "keywords": ["kotlin", "coroutines", "GlobalScope", "Java interop"]},
+    {"topic": "C#", "file": "references/application-languages/csharp.md", "summary": "Open when reviewing C# code for nullability, disposal, async void and blocking waits, LINQ enumeration, equality or trust-boundary defects.", "keywords": ["csharp", ".NET", "IDisposable", "async", "LINQ"]},
+    {"topic": "Go", "file": "references/application-languages/go.md", "summary": "Open when reviewing Go code for ignored errors, typed nil interfaces, context propagation, goroutine leaks, lock misuse, resource closing or injection.", "keywords": ["go", "goroutine", "context", "mutex", "defer"]},
+    {"topic": "Ruby", "file": "references/application-languages/ruby.md", "summary": "Open when reviewing Ruby, Rake, gemspec or Rails code for nil and false handling, frozen string mutation, rescue scope, ActiveRecord queries or unsafe evaluation.", "keywords": ["ruby", "rails", "ActiveRecord", "rescue"]},
+    {"topic": "PHP", "file": "references/application-languages/php.md", "summary": "Open when reviewing PHP or PHTML code for type juggling, array references, swallowed exceptions, transactions, SQL binding, output escaping or unserialize.", "keywords": ["php", "type juggling", "unserialize", "CSRF"]}
+  ]
+}

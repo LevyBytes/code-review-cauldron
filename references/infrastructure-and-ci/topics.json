@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "GitHub Actions workflows", "file": "references/infrastructure-and-ci/github-workflows.md", "summary": "Open when reviewing GitHub Actions workflows for pull_request_target misuse, script injection, token permissions, unpinned actions, timeouts or concurrency.", "keywords": ["github actions", "workflow", "permissions", "pull_request_target"]},
+    {"topic": "GitHub repository configuration", "file": "references/infrastructure-and-ci/github-repository-config.md", "summary": "Open when reviewing issue forms, release.yml or other .github configuration for invalid input types, missing ids or catch-all categories.", "keywords": ["issue forms", "release.yml", ".github"]},
+    {"topic": "Terraform", "file": "references/infrastructure-and-ci/terraform.md", "summary": "Open when reviewing Terraform or OpenTofu for hard-coded secrets, open security groups, wildcard IAM, committed state, prevent_destroy or unpinned providers.", "keywords": ["terraform", "opentofu", "IAM", "tfstate"]},
+    {"topic": "Bicep", "file": "references/infrastructure-and-ci/bicep.md", "summary": "Open when reviewing Bicep templates for secrets without @secure, broad role assignments, open network rules, publicNetworkAccess settings or old API versions.", "keywords": ["bicep", "azure", "@secure", "role assignment"]},
+    {"topic": "Nix", "file": "references/infrastructure-and-ci/nix.md", "summary": "Open when reviewing Nix expressions, flakes or NixOS modules for unpinned fetchers, undeclared build inputs, sandbox paths, option types or overlay arguments.", "keywords": ["nix", "flakes", "NixOS", "overlays"]},
+    {"topic": "Dhall", "file": "references/infrastructure-and-ci/dhall.md", "summary": "Open when reviewing Dhall configuration for remote imports without integrity hashes, stale hashes, env imports without as Text or shallow record merges.", "keywords": ["dhall", "sha256", "dhall freeze", "with"]},
+    {"topic": "Jsonnet", "file": "references/infrastructure-and-ci/jsonnet.md", "summary": "Open when reviewing Jsonnet or libsonnet for self and $ binding, +: merge semantics, hidden fields, external variables or manifest output.", "keywords": ["jsonnet", "libsonnet", "+:", "extVar"]},
+    {"topic": "Rego", "file": "references/infrastructure-and-ci/rego.md", "summary": "Open when reviewing OPA Rego policies for missing default deny, undefined versus false, unification mistakes, trusted input claims or untested deny paths.", "keywords": ["rego", "OPA", "default deny", "policy tests"]}
+  ]
+}

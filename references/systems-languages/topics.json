@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "C", "file": "references/systems-languages/c.md", "summary": "Open when reviewing C code for allocation and free pairing, leaks on error paths, unchecked realloc, buffer overflows or unsafe string functions.", "keywords": ["c", "malloc", "buffer overflow", "strcpy"]},
+    {"topic": "C++", "file": "references/systems-languages/cpp.md", "summary": "Open when reviewing C++ code for raw new and delete, smart pointer choice, RAII, standard algorithms, auto copies, catch-all handlers or const correctness.", "keywords": ["c++", "unique_ptr", "RAII", "const"]},
+    {"topic": "Rust", "file": "references/systems-languages/rust.md", "summary": "Open when reviewing Rust code for lifetime soundness, unwrap in library paths, unsafe blocks without safety comments, locks across await, cancellation safety or macro hygiene.", "keywords": ["rust", "unsafe", "unwrap", "async", "macro_rules"]},
+    {"topic": "Zig", "file": "references/systems-languages/zig.md", "summary": "Open when reviewing Zig code for dangling slices, illegal behavior in release-fast builds, allocator and errdefer cleanup, catch unreachable or C interop layouts.", "keywords": ["zig", "errdefer", "ReleaseFast", "allocator"]},
+    {"topic": "Nim", "file": "references/systems-languages/nim.md", "summary": "Open when reviewing Nim code for unsafe pointers and views, range and enum conversions, broad except, template argument re-evaluation or importc mismatches.", "keywords": ["nim", "ORC", "templates", "importc"]},
+    {"topic": "CUDA and HIP", "file": "references/systems-languages/cuda-and-hip.md", "summary": "Open when reviewing CUDA or HIP kernels for launch error checks, divergent __syncthreads, non-sync warp intrinsics, races, index bounds or stream ordering.", "keywords": ["cuda", "hip", "kernel", "__syncthreads", "warp"]},
+    {"topic": "Shaders", "file": "references/systems-languages/shaders.md", "summary": "Open when reviewing GLSL, HLSL, WGSL or Metal shaders for precision, NaN-producing math, derivative sampling, binding layouts, compute barriers or vendor extensions.", "keywords": ["glsl", "hlsl", "wgsl", "metal", "compute shader"]}
+  ]
+}

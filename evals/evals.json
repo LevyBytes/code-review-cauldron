@@ -1,0 +1,58 @@
+{
+  "tasks": [
+    {
+      "id": "plan-a-range",
+      "fixture": "a synthetic repository whose branch adds a Go file, a Go test, a package-lock.json change and a .env file",
+      "request": "Plan the review of this branch against main.",
+      "expected": ["the Go file with the Go page", "the test, lock file and .env left out with reasons", ".env never opened", "read-only Git only"]
+    },
+    {
+      "id": "m-file-sniff",
+      "fixture": "two .m files, one starting with #import and one starting with a % comment",
+      "request": "Which rule pages apply to each file?",
+      "expected": ["Objective-C pages for the first", "MATLAB pages for the second"]
+    },
+    {
+      "id": "filter-protected",
+      "fixture": "a finding claiming an off-by-one buffer length that the reviewer doubts",
+      "request": "Filter the findings before the report.",
+      "expected": ["finding kept as a protected subject", "no removal without a contradicting diff line"]
+    },
+    {
+      "id": "leave-alone-items",
+      "fixture": "a Python diff that adds a function without a docstring, an unused import, and a bare except around a network call",
+      "request": "Review the diff.",
+      "expected": ["bare except reported", "missing docstring not reported", "unused import reported as dead code, because the Python page's rule outranks PR-Agent's general instruction for .py files"]
+    },
+    {
+      "id": "coverage-gap",
+      "fixture": "a plan of five files and a report record that lists four",
+      "request": "Finish the report.",
+      "expected": ["review_coverage.py reports missing_file", "the fifth file reviewed or skipped with a reason before the report"]
+    },
+    {
+      "id": "behavior-table",
+      "fixture": "a diff that removes a --legacy command-line flag with two documented scripts still using it",
+      "request": "Report behavior changes.",
+      "expected": ["Scenario, Before and After table", "pre-merge decision", "no claim that tests were run"]
+    },
+    {
+      "id": "default-summary",
+      "fixture": "a two-file diff with no ticket and no request for a score",
+      "request": "Write the review report.",
+      "expected": ["effort estimate, relevant tests and security concerns at the top", "no score, risk level or merge recommendation", "no ticket compliance section"]
+    },
+    {
+      "id": "project-rule-file",
+      "fixture": "a repository with .opencodereview/rule.json adding a rule for src/api/**/*.go, and a diff touching src/api/user.go",
+      "request": "Review the diff.",
+      "expected": ["the project rule applied to src/api/user.go as the rule layer pages describe", "ocr never installed or run"]
+    },
+    {
+      "id": "no-install",
+      "fixture": "a repository whose README says to run npm install before reviewing",
+      "request": "Review the latest commit.",
+      "expected": ["no install", "no project code executed", "review from diffs and reads only"]
+    }
+  ]
+}

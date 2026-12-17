@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Overview and priority chain", "file": "references/open-code-review-rule-layers/priority-chain.md", "summary": "Open when working out which rule layer wins for a file: per-run rule, project file, user file or system default.", "keywords": ["priority", "layers", "rule.json"]},
+    {"topic": "Rule file format", "file": "references/open-code-review-rule-layers/rule-file-format.md", "summary": "Open when writing or reading a rule.json with include, exclude and rules entries.", "keywords": ["include", "exclude", "rules"]},
+    {"topic": "Merging and globs", "file": "references/open-code-review-rule-layers/merging-and-globs.md", "summary": "Open when a project rule should add to the built-in language rule with merge_system_rule, or a glob pattern needs checking.", "keywords": ["merge_system_rule", "doublestar", "globs"]},
+    {"topic": "File filtering and secret paths", "file": "references/open-code-review-rule-layers/file-filtering.md", "summary": "Open when tracing why a file was excluded, filtered or treated as a secret path.", "keywords": ["filtering", "secret paths", "unsupported_ext"]},
+    {"topic": "Default test and generated-code exclusions", "file": "references/open-code-review-rule-layers/default-test-exclusions.md", "summary": "Open when checking the built-in test, fixture, snapshot and generated-code patterns.", "keywords": ["test files", "fixtures", "generated code"]},
+    {"topic": "Default directory exclusions and resolution order", "file": "references/open-code-review-rule-layers/default-directory-exclusions.md", "summary": "Open when checking the built-in dependency and build-output directories and how include brings a file back, or the order in which rule layers are tried for a file.", "keywords": ["vendor", "node_modules", "include", "rule resolution"]},
+    {"topic": "System rule patterns and .m sniffing", "file": "references/open-code-review-rule-layers/rule-resolution.md", "summary": "Open when finding which built-in rule document a path matches, or when a .m file's rule depends on its first line.", "keywords": ["system rules", "path rules", ".m sniffing"]},
+    {"topic": "Checking which rule wins", "file": "references/open-code-review-rule-layers/rule-check.md", "summary": "Open when reading how Open Code Review reports the rule that wins for a path; this skill never runs that command.", "keywords": ["rules check"]},
+    {"topic": "Rule recipes", "file": "references/open-code-review-rule-layers/recipes.md", "summary": "Open when setting up a coding standard, skipping generated code, a per-change override, personal preferences or added security rules.", "keywords": ["recipes", "coding standard", "security rules"]}
+  ]
+}

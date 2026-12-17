@@ -1,0 +1,77 @@
+# Writing the review report
+
+Keep the machine-readable record in a `report.json`, check it against the plan, then write the Markdown report for people.
+
+## The report record
+
+```json
+{
+  "schema_version": 2,
+  "files": [
+    {"path": "src/app.py", "status": "modified", "state": "reviewed"},
+    {"path": "src/big.sql", "status": "added", "state": "skipped", "reason": "diff over 20 MB would not load"}
+  ],
+  "findings": [
+    {"path": "src/app.py", "start_line": 42, "end_line": 44, "category": "bug", "severity": "high",
+     "id": "app.empty-input", "behavior": "Empty input raises TypeError", "evidence": "The empty branch passes None to len at line 44.",
+     "title": "Unchecked None", "content": "Handle empty input before computing length.", "confidence": 8}
+  ],
+  "dispositions": [{"id":"2.1","state":"unverified","evidence":"SQL unavailable for inspection"}],
+  "summary": {"total_files": 2, "reviewed_files": 1, "skipped_files": 1, "coverage_rate": 0.5}
+}
+```
+
+- `files` holds every file in the plan exactly once, keyed by path and status, with `state` `reviewed` or `skipped`; a skipped file needs a `reason`.
+- A finding's `path`, `content`, `start_line`, `end_line`, `category` and `severity` are the comment fields of Step 5 in [Open Code Review's delegation steps](../open-code-review-guidance/delegation-review-and-report.md), with the same allowed values.
+- `title`, `confidence`, `existing_code` and `improved_code` are `issue_header`, `confidence`, `existing_code` and `improved_code` from [PR-Agent's issue fields](../pr-agent-guidance/reviewer-issue-fields.md). Give `improved_code` only together with `existing_code`.
+- `coverage_rate` is reviewed files divided by total files.
+
+## Line numbers
+
+Use the plan's status names. Git letters such as `M` and `A` are accepted in file records. Use a stable finding `id` independent of line numbers, with different IDs for distinct failures at the same location. Supply observed `behavior` and supporting `evidence` separately. Never use a match alone as proof.
+
+Anchor the finding on a changed line or add a `dependency` object with the changed `path`, `line` and `reason` linking it to the finding. Set `side` to `old` for a removed line in a reviewed file. Check the relationship yourself. Tree mode allows any valid source range. Quote `existing_code` exactly including indentation, with LF separators and no final newline.
+
+With `improved_code`, give `fix_status` (supported, ineffective or unverified) and `fix_evidence` explaining the failure path and remaining uncertainty. The checker compares indentation and compiles Python in memory without executing it. An unavailable parser or preexisting syntax error leaves the replacement unverified. A valid replacement still needs behavioral review.
+
+## Combine groups and preserve history
+
+For multiple groups replace top level files, findings and tickets with `groups`. Supply each group's one based `group` number, `state` (reviewed, skipped or failed), `files`, `findings` and optional `tickets`. Keep the global summary, dispositions and a top level `interactions` account of producer and consumer behavior across groups. Missing, failed or skipped groups need follow up before acceptance.
+
+For each ticket provide `ticket`, `conclusion` and `evidence`. Supply top level `project` such as `org/repo` to match shorthand with GitHub URLs. Findings sharing an ID retain all observations and the strongest severity. Resolve conflicting observations in `reconciliations` with a written explanation keyed by `finding:ID` or `ticket:org/repo#12`. Separate unrelated failures before merging.
+
+For every inventory signal supply exactly one `dispositions` entry using its current ID, evidence and a state of confirmed, harmless or unverified. Retain all signals in the human report. Keep skipped files distinct from exclusions.
+
+Reuse prior IDs when lines move. Supply `decisions` keyed by absent prior ID, each with `state` (resolved or dismissed) and `evidence` explaining the correction or dismissal. Confirm the actual correction before recording resolution. An omitted open issue becomes unverified. A recurring closed issue reopens. Link supplied CodeRabbit observations in `coderabbit` as objects with finding `id`, comment `source` and `evidence`.
+
+`start_line` and `end_line` count lines of the file after the change, from 1. In a diff, take them from the `@@ -a,b +c,d @@` hunk header: new-side numbering starts at `c` and advances on context and `+` lines, never on `-` lines. In tree mode and for untracked files, number the file as it is on disk. When a quote of the code does not match the file, recover it as [Open Code Review's line location prompt](../open-code-review-guidance/line-location.md) describes.
+
+## Coverage check
+
+```powershell
+python "<skill>/scripts/review_coverage.py" --repo "<repository>" --plan "<work folder>/plan.json" --report "<work folder>/report.json"
+```
+
+Pass the same `--previous FILE` used for planning. Save successful JSON output as a new UTF-8 file outside the repository for the next review. Keep earlier records intact. Exit 0 indicates an accepted record. Inspect `complete` separately for skipped files, skipped patterns or unresolved verification. Use the merged report, history and replacement checks for the human report. Older version 1 plans get structural checks only.
+
+## The Markdown report
+
+- Group the findings by severity, report behavior changes and coverage, and fix afterwards only when asked, as Steps 6 and 7 of the delegation steps say. [Running the review](running-the-review.md) covers tracing the behavior changes.
+- Open with the summary fields that [PR-Agent's reviewer settings](../pr-agent-guidance/reviewer-settings.md) turn on by default, as [its review fields](../pr-agent-guidance/reviewer-review-fields.md) define them: `estimated_effort_to_review_[1-5]`, `relevant_tests`, `security_concerns`, and `ticket_compliance_check` when the change has a ticket.
+- The settings also turn on `enable_risk_checks`, which PR-Agent computes in code rather than asking a model. Add a Risk checks line naming the changed or renamed files that match the settings' `sensitive_paths`, deleted files, and changes of a risky shape: dropped, altered, truncated or revoked database objects, credential or password assignments, cache flushes and cache decorators, removed functions, removed configuration defaults, and edited prompt files. Leave the line out when nothing matches.
+- The settings leave `score`, `risk_level`, `merge_recommendation`, `review_priority_files`, `failure_modes`, `artifact_findings`, `todo_sections`, `can_be_split` and `contribution_time_cost_estimate` off; add any of them when the owner asks, as the review and [issue fields](../pr-agent-guidance/reviewer-issue-fields.md) define them. [The reviewer input](../pr-agent-guidance/reviewer-input-findings-and-diff.md) says how to carry findings from earlier reviews forward.
+- List each skipped file with its reason, and name excluded files with the planner's reasons when the owner asks.
+
+## Pull request descriptions
+
+When the owner asks for a description of a change, follow [PR-Agent's description instructions](../pr-agent-guidance/description-instructions.md) and produce [its fields](../pr-agent-guidance/description-fields.md) from the plan's diffs.
+
+| In the description prompts | In this skill |
+| --- | --- |
+| The PR Git Diff, `{{ diff }}` | the diffs of every planned file |
+| Previous title and description, commit messages | the change's current title, description and commit messages, when there are any |
+| ticket and artifact blocks | tickets or CI results the owner supplies |
+| the YAML answer, `$PRDescription` | Markdown sections in the fields' order, or the YAML itself when the owner wants it |
+| `enable_pr_diagram`, `enable_semantic_files_types` and the other switches | on or off as [PR-Agent's tool settings](../pr-agent-guidance/tool-settings.md) set them by default, unless the owner says otherwise |
+
+[The description input](../pr-agent-guidance/description-input.md) shows how those inputs are laid out, and [its example](../pr-agent-guidance/description-input-example.md) shows the answer's shape. For a change too large for one pass, `enable_large_pr_handling=true` splits the work in two: [the file walkthrough instructions](../pr-agent-guidance/description-files-instructions.md) and [the summary-only instructions](../pr-agent-guidance/description-summary-instructions.md), each with its input pages.

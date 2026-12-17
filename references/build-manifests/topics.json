@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "npm package manifest", "file": "references/build-manifests/package-json.md", "summary": "Open when reviewing package.json changes for latest or wildcard versions, a dependency declared twice, or script tools missing from devDependencies.", "keywords": ["package.json", "devDependencies", "latest"]},
+    {"topic": "Maven POM", "file": "references/build-manifests/pom-xml.md", "summary": "Open when reviewing pom.xml changes that add a SNAPSHOT version on a new line.", "keywords": ["pom.xml", "maven", "SNAPSHOT"]},
+    {"topic": "Gradle build script", "file": "references/build-manifests/build-gradle.md", "summary": "Open when reviewing build.gradle changes that bring in snapshot dependency versions.", "keywords": ["build.gradle", "gradle", "snapshot"]},
+    {"topic": "Cargo manifest", "file": "references/build-manifests/cargo-manifest.md", "summary": "Open when reviewing Cargo.toml changes for wildcard or unpinned git dependencies, edition and rust-version, feature additivity or publish metadata.", "keywords": ["Cargo.toml", "features", "rust-version", "workspace"]},
+    {"topic": "Composer manifest", "file": "references/build-manifests/composer-manifest.md", "summary": "Open when reviewing composer.json changes for constraint drift, PHP and extension requirements, autoload paths, plugin permissions or repository trust.", "keywords": ["composer.json", "PSR-4", "allow-plugins", "minimum-stability"]},
+    {"topic": "Starlark determinism and frozen values", "file": "references/build-manifests/starlark-determinism-and-frozen-values.md", "summary": "Open when reviewing Bazel BUILD, WORKSPACE or .bzl code for spelling errors, non-determinism, recursion and termination, or mutation of frozen values.", "keywords": ["starlark", "bazel", "determinism", "frozen values"]},
+    {"topic": "Starlark data, depsets and errors", "file": "references/build-manifests/starlark-data-depsets-and-errors.md", "summary": "Open when reviewing Starlark code for Python habits Starlark lacks, depset flattening with to_list, or fail() error reporting.", "keywords": ["starlark", "depset", "to_list", "fail()"]},
+    {"topic": "Starlark loads, naming and formatting", "file": "references/build-manifests/starlark-loads-naming-and-formatting.md", "summary": "Open when reviewing Starlark load statements and private symbols, naming conventions, docstrings, buildifier formatting, or what not to report.", "keywords": ["load", "visibility", "buildifier", "docstrings"]}
+  ]
+}

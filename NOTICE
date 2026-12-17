@@ -1,0 +1,17 @@
+Copyright 2026 LevyBytes - David Levy
+
+This product includes material copied from Open Code Review
+(https://github.com/alibaba/open-code-review), Copyright 2026 alibaba/open-code-review Contributors,
+licensed under the Apache License, Version 2.0. Its rule documents, review prompts and delegation steps
+are copied word for word in the rule pages and references/open-code-review-guidance/, with title lines
+added, long documents split at their section headings and em dashes outside code fences written as
+hyphens. Its path-to-rule map, exclusion patterns, secret-path patterns and supported file types are
+regrouped in assets/rule-map.json and assets/review-exclusions.json.
+
+This product includes material copied from PR-Agent (https://github.com/The-PR-Agent/pr-agent),
+Copyright (c) 2026 The PR Agent, licensed under the MIT License. Its reviewer and description prompts and
+compliance checklist are copied unchanged in references/pr-agent-guidance/, and its generated-code
+ignore patterns are merged into assets/review-exclusions.json. The MIT License text, with its copyright
+and permission notice, is in assets/licenses/MIT-pr-agent.txt.
+
+The upstream revisions and how the material was copied are listed in references/source-provenance.md.

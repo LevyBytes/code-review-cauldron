@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "PowerShell", "file": "references/shell-scripting/powershell.md", "summary": "Open when reviewing PowerShell scripts or modules for Invoke-Expression injection, parameter validation, errors and native exit codes, pipeline output, credentials, remoting, module manifests or Pester tests.", "keywords": ["powershell", "Invoke-Expression", "ErrorAction", "Pester"]},
+    {"topic": "Nushell security", "file": "references/shell-scripting/nushell-security.md", "summary": "Open when reviewing Nushell scripts for code injection, path safety, credential handling, destructive operations, temp files or environment safety.", "keywords": ["nushell", "nu -c", "rm", "with-env"]},
+    {"topic": "Nushell correctness", "file": "references/shell-scripting/nushell-correctness.md", "summary": "Open when reviewing Nushell type signatures, error handling, null safety, logic errors or external command calls.", "keywords": ["nushell", "try catch", "complete", "type signatures"]},
+    {"topic": "Nushell style and idiom", "file": "references/shell-scripting/nushell-style-and-idiom.md", "summary": "Open when reviewing Nushell naming, string format choices, pipeline and functional style, formatting, documentation comments or modules.", "keywords": ["nushell", "naming", "export def", "string interpolation"]},
+    {"topic": "Nushell performance and robustness", "file": "references/shell-scripting/nushell-performance-and-robustness.md", "summary": "Open when reviewing Nushell parallelism, streaming and memory, caching, input validation, file operations, process management, or the checklist's review workflow.", "keywords": ["nushell", "par-each", "streaming", "job spawn"]}
+  ]
+}

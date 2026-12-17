@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Julia", "file": "references/scientific-languages/julia.md", "summary": "Open when reviewing Julia code for type instability, method ambiguity or piracy, @inbounds safety, nothing versus missing, task data races or eval of input.", "keywords": ["julia", "type stability", "@inbounds", "type piracy"]},
+    {"topic": "R", "file": "references/scientific-languages/r.md", "summary": "Open when reviewing R scripts or R Markdown for vector recycling, && on vectors, tidy evaluation quoting, scope leaks, loop-grown data frames or package imports.", "keywords": ["R", "tidyverse", "data.table", "NSE"]},
+    {"topic": "MATLAB structure and contracts", "file": "references/scientific-languages/matlab-structure-and-contracts.md", "summary": "Open when reviewing MATLAB function structure, arguments blocks and input contracts, names that shadow built-ins, comments, or dead code and diff hygiene.", "keywords": ["matlab", "arguments block", "naming", "dead code"]},
+    {"topic": "MATLAB arrays, numerics and runtime", "file": "references/scientific-languages/matlab-arrays-numerics-and-runtime.md", "summary": "Open when reviewing MATLAB indexing and implicit expansion, integer and NaN arithmetic, error identifiers, global and persistent state, containers, preallocation, file I/O, eval or version compatibility.", "keywords": ["matlab", "implicit expansion", "NaN", "eval"]}
+  ]
+}

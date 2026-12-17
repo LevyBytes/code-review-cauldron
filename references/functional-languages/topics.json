@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Scala options, collections and futures", "file": "references/functional-languages/scala-options-collections-and-futures.md", "summary": "Open when reviewing Scala code for null and Option handling, collections and laziness, Future and ExecutionContext blocking, pattern exhaustivity and erasure, or initialization order.", "keywords": ["scala", "Option", "Future", "pattern matching"]},
+    {"topic": "Scala equality, errors and boundaries", "file": "references/functional-languages/scala-equality-errors-and-boundaries.md", "summary": "Open when reviewing Scala equality and hashing, numeric conversions, exceptions and resource safety, Java or native interop, binary compatibility, dynamic execution or test correctness.", "keywords": ["scala", "equals", "Try", "MiMa"]},
+    {"topic": "Clojure", "file": "references/functional-languages/clojure.md", "summary": "Open when reviewing Clojure, ClojureScript or EDN for lazy sequences escaping resource scope, swap! side effects, dynamic bindings, macro hygiene or read-string on untrusted data.", "keywords": ["clojure", "clojurescript", "edn", "with-open"]},
+    {"topic": "F#", "file": "references/functional-languages/fsharp.md", "summary": "Open when reviewing F# code for incomplete matches, Option.get, disposal with use, task cancellation, sequence re-enumeration or .NET interop nulls.", "keywords": ["fsharp", ".fs", "discriminated union", "async"]},
+    {"topic": "Elm", "file": "references/functional-languages/elm.md", "summary": "Open when reviewing Elm code for dropped update messages, Maybe defaults, port decoding, JSON decoder drift, leftover Debug calls or elm.json versioning.", "keywords": ["elm", "ports", "Json.Decode", "Debug.log"]},
+    {"topic": "Haskell", "file": "references/functional-languages/haskell.md", "summary": "Open when reviewing Haskell code for partial functions, space leaks from laziness, bracket-safe resources, async exceptions, STM misuse, orphan instances or unsafe FFI.", "keywords": ["haskell", "laziness", "STM", "unsafePerformIO"]},
+    {"topic": "OCaml and ReasonML", "file": "references/functional-languages/ocaml.md", "summary": "Open when reviewing OCaml, ReasonML or dune files for non-exhaustive matches, aliasing of mutable values, exception-versus-result handling, functor contracts or Obj.magic.", "keywords": ["ocaml", "reasonml", "dune", "functor"]}
+  ]
+}

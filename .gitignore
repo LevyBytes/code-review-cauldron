@@ -1,0 +1,16 @@
+# Generated Python and test artifacts.
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Review plans, reports and secrets belong outside the skill package.
+plan.json
+report.json
+secrets/
+
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

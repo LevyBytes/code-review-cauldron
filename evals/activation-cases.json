@@ -1,0 +1,55 @@
+{
+  "cases": [
+    {
+      "id": "branch-review",
+      "prompt": "Review my feature branch against main and list the real bugs, with file and line.",
+      "should_activate": true,
+      "first_reference": "references/workflow/preparing-a-review.md"
+    },
+    {
+      "id": "folder-review",
+      "prompt": "Do a read-only code review of this whole project folder using the language rule sets.",
+      "should_activate": true,
+      "first_reference": "references/workflow/preparing-a-review.md"
+    },
+    {
+      "id": "terraform-diff",
+      "prompt": "Check this Terraform diff for problems before I merge it.",
+      "should_activate": true,
+      "first_reference": "references/workflow/preparing-a-review.md"
+    },
+    {
+      "id": "pr-description",
+      "prompt": "Write a pull request description with a file walkthrough for the changes on this branch.",
+      "should_activate": true,
+      "first_reference": "references/workflow/report-format.md"
+    },
+    {
+      "id": "changelog-entry",
+      "prompt": "Draft a changelog entry for the changes on this branch.",
+      "should_activate": true,
+      "first_reference": "references/workflow/other-tasks.md"
+    },
+    {
+      "id": "new-rule-set",
+      "prompt": "Add Kotlin Multiplatform review rules from this permissively licensed guide to the code review cauldron.",
+      "should_activate": true,
+      "first_reference": "references/workflow/adding-rule-sets.md"
+    },
+    {
+      "id": "write-feature",
+      "prompt": "Implement a caching layer for the user service.",
+      "should_activate": false
+    },
+    {
+      "id": "run-linter",
+      "prompt": "Run eslint on the frontend and fix whatever it reports.",
+      "should_activate": false
+    },
+    {
+      "id": "pentest",
+      "prompt": "Scan our staging server for open ports and exploitable services.",
+      "should_activate": false
+    }
+  ]
+}

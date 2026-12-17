@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Gettext catalogs", "file": "references/localization/po.md", "summary": "Open when reviewing .po translations for factual translation errors, format and structure, placeholder mismatches, plural forms or escapes.", "keywords": ["gettext", ".po", "msgstr", "Plural-Forms"]},
+    {"topic": "Gettext templates", "file": "references/localization/pot.md", "summary": "Open when reviewing .pot templates for header integrity, entry structure, placeholder consistency, plural forms or escapes.", "keywords": ["gettext", ".pot", "msgid", "header"]},
+    {"topic": "Properties files", "file": "references/localization/java-properties.md", "summary": "Open when reviewing .properties configuration or resource bundles for misspelled or duplicate keys, malformed lines, unescaped characters or plain-text secrets.", "keywords": [".properties", "resource bundle", "duplicate keys"]}
+  ]
+}

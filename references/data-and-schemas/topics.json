@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "SQL", "file": "references/data-and-schemas/sql.md", "summary": "Open when reviewing SQL migrations, procedures or queries for destructive changes, migration locks, NULL semantics, join filters, constraints or dynamic SQL.", "keywords": ["sql", "migration", "NULL", "index", "SECURITY DEFINER"]},
+    {"topic": "MyBatis mapper XML", "file": "references/data-and-schemas/mybatis-mapper-xml.md", "summary": "Open when reviewing MyBatis mapper or DAO XML for ${} injection, statement IDs that drift from the interface, dynamic tag conditions or unpaged queries.", "keywords": ["mybatis", "mapper", "${}", "dynamic SQL"]},
+    {"topic": "Prisma schema", "file": "references/data-and-schemas/prisma.md", "summary": "Open when reviewing Prisma schema changes for relation actions, migration safety, unique and index changes, datasource and generator settings or exposed fields.", "keywords": ["prisma", "relations", "onDelete", "migration"]},
+    {"topic": "GraphQL", "file": "references/data-and-schemas/graphql.md", "summary": "Open when reviewing GraphQL schemas or operations for breaking changes, nullability, unbounded lists, deprecated selections or sensitive fields.", "keywords": ["graphql", "SDL", "breaking change", "pagination"]},
+    {"topic": "Protocol Buffers", "file": "references/data-and-schemas/protobuf.md", "summary": "Open when reviewing .proto files for reused field numbers, reserved names, enum zero values, RPC design or Any on untrusted input.", "keywords": ["protobuf", "field numbers", "reserved", "gRPC"]},
+    {"topic": "Thrift", "file": "references/data-and-schemas/thrift.md", "summary": "Open when reviewing Thrift IDL for reused field IDs, required fields, renamed methods, oneway changes or positional enum values.", "keywords": ["thrift", "field id", "required", "oneway"]},
+    {"topic": "Cap'n Proto", "file": "references/data-and-schemas/capnp.md", "summary": "Open when reviewing Cap'n Proto schemas for moved ordinals, widened fixed-width fields, changed defaults, union moves or missing type IDs.", "keywords": ["capnp", "ordinal", "union", "type id"]},
+    {"topic": "JSON", "file": "references/data-and-schemas/json.md", "summary": "Open when reviewing JSON, JSON5 or JSONC files that no specific page covers, where only misspelled keys are checked.", "keywords": ["json", "json5", "keys"]},
+    {"topic": "YAML", "file": "references/data-and-schemas/yaml.md", "summary": "Open when reviewing YAML files that no specific page covers, such as Compose or Kubernetes manifests, for misspelled keys.", "keywords": ["yaml", "yml", "keys"]}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Jinja", "file": "references/web-templates/jinja.md", "summary": "Open when reviewing Jinja templates for |safe and Markup misuse, tojson in attributes, dynamic includes, undefined values, macro context or whitespace control.", "keywords": ["jinja", "autoescape", "SSTI", "macros"]},
+    {"topic": "ERB", "file": "references/web-templates/erb.md", "summary": "Open when reviewing ERB templates for Rails escaping versus plain ERB, raw and html_safe, JSON in script tags, render selection or trim modes.", "keywords": ["erb", "rails views", "html_safe", "trim mode"]},
+    {"topic": "EJS, Liquid and Nunjucks", "file": "references/web-templates/ejs-liquid-and-nunjucks.md", "summary": "Open when reviewing EJS, Liquid or Nunjucks templates, where each engine's escaping, template trust and partial scope differ.", "keywords": ["ejs", "liquid", "nunjucks", "escaping"]},
+    {"topic": "Handlebars and Mustache", "file": "references/web-templates/handlebars-and-mustache.md", "summary": "Open when reviewing Handlebars or Mustache templates for triple-brace output, dynamic partials, helper name collisions, context depth or includeZero.", "keywords": ["handlebars", "mustache", "partials", "helpers"]},
+    {"topic": "Pug", "file": "references/web-templates/pug.md", "summary": "Open when reviewing Pug templates for unescaped !{} output, &attributes spreads, script data serialization, compile-option injection, blocks and mixins or accessibility.", "keywords": ["pug", "jade", "mixins", "&attributes"]},
+    {"topic": "Haml and Slim", "file": "references/web-templates/haml-and-slim.md", "summary": "Open when reviewing Haml or Slim templates for unescaped != and == output, escape settings, embedded Ruby trust or indentation-driven nesting.", "keywords": ["haml", "slim", "escape_html", "indentation"]},
+    {"topic": "FreeMarker", "file": "references/web-templates/freemarker.md", "summary": "Open when reviewing FreeMarker templates for missing auto-escaping, ?no_esc, ?new() and ?api injection, missing-value defaults or locale formatting.", "keywords": ["freemarker", ".ftl", "SSTI", "?c"]},
+    {"topic": "Astro", "file": "references/web-templates/astro.md", "summary": "Open when reviewing Astro components for server data leaking to islands, client directives, server islands, set:html, script processing or scoped styles.", "keywords": ["astro", "islands", "client:load", "set:html"]}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Question instructions", "file": "references/pr-agent-tools/questions-instructions.md", "summary": "Open when answering a question about a whole change, for PR-Agent's answering rules.", "keywords": ["/ask", "questions"]},
+    {"topic": "Question input", "file": "references/pr-agent-tools/questions-input.md", "summary": "Open when laying out a change's information and the question for an answer.", "keywords": ["questions input", "conversation history"]},
+    {"topic": "Line question instructions", "file": "references/pr-agent-tools/line-questions-instructions.md", "summary": "Open when answering a question about selected lines of a change.", "keywords": ["/ask_line", "selected lines"]},
+    {"topic": "Line question input", "file": "references/pr-agent-tools/line-questions-input.md", "summary": "Open when laying out the hunk, the selected lines and the question.", "keywords": ["full_hunk", "selected_lines"]},
+    {"topic": "Changelog prompt", "file": "references/pr-agent-tools/changelog.md", "summary": "Open when writing a changelog entry for a change.", "keywords": ["changelog", "CHANGELOG.md"]},
+    {"topic": "Documentation instructions", "file": "references/pr-agent-tools/add-docs-instructions.md", "summary": "Open when writing documentation for code a change adds or edits.", "keywords": ["docstrings", "documentation"]},
+    {"topic": "Documentation input", "file": "references/pr-agent-tools/add-docs-input.md", "summary": "Open when laying out the change for a documentation pass.", "keywords": ["docs input", "diff"]},
+    {"topic": "Labels prompt", "file": "references/pr-agent-tools/custom-labels.md", "summary": "Open when suggesting labels for a change.", "keywords": ["labels", "custom labels"]},
+    {"topic": "Label definitions", "file": "references/pr-agent-tools/custom-label-definitions.md", "summary": "Open when choosing labels from PR-Agent's default label set and its descriptions.", "keywords": ["label definitions"]},
+    {"topic": "Help prompt", "file": "references/pr-agent-tools/help.md", "summary": "Open when answering a question about PR-Agent's own documentation.", "keywords": ["help", "snippets"]},
+    {"topic": "Documentation question prompt", "file": "references/pr-agent-tools/help-docs.md", "summary": "Open when answering a question from a project's documentation snippets.", "keywords": ["docs question", "docs_url"]},
+    {"topic": "Heading ranking instructions", "file": "references/pr-agent-tools/help-docs-headings-instructions.md", "summary": "Open when ranking documentation headings to find the ones that answer a question.", "keywords": ["headings", "ranking"]},
+    {"topic": "Heading ranking input", "file": "references/pr-agent-tools/help-docs-headings-input.md", "summary": "Open when laying out the question and headings for ranking.", "keywords": ["headings input"]}
+  ]
+}

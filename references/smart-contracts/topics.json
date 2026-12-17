@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Solidity", "file": "references/smart-contracts/solidity.md", "summary": "Open when reviewing Solidity contracts for reentrancy, unchecked calls, delegatecall and proxies, access control, arithmetic, storage, Ether and tokens, oracles, MEV, gas, signatures, assembly or tests.", "keywords": ["solidity", "reentrancy", "proxy", "ecrecover"]},
+    {"topic": "Vyper", "file": "references/smart-contracts/vyper.md", "summary": "Open when reviewing Vyper contracts for @nonreentrant use, version-specific syntax, raw_call results, unsafe arithmetic builtins, module exports or forced Ether.", "keywords": ["vyper", "raw_call", "@nonreentrant", "titanoboa"]},
+    {"topic": "Move", "file": "references/smart-contracts/move.md", "summary": "Open when reviewing Sui or Aptos Move modules for ability grants, global storage aborts, object sharing, visibility widening, abort codes or test-only helpers.", "keywords": ["move", "sui", "aptos", "abilities"]},
+    {"topic": "Move package manifest", "file": "references/smart-contracts/move-package-manifest.md", "summary": "Open when reviewing Move.toml dependency pinning, named addresses, Sui dependency replacements or upgrade policy changes.", "keywords": ["Move.toml", "Move.lock", "upgrade_policy"]}
+  ]
+}

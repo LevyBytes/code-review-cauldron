@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Swift language and SwiftUI", "file": "references/mobile-languages/swift-language-and-swiftui.md", "summary": "Open when reviewing Swift code for force unwraps, retain cycles, error handling, actor isolation and Sendable values, or SwiftUI state and lifecycle.", "keywords": ["swift", "ARC", "actor", "SwiftUI"]},
+    {"topic": "Swift data, networking and security", "file": "references/mobile-languages/swift-data-networking-and-security.md", "summary": "Open when reviewing Swift code that uses SwiftData or Core Data, HealthKit, StoreKit purchases, Combine, networking, web views and deep links, unsafe pointers or tests.", "keywords": ["SwiftData", "HealthKit", "StoreKit", "Combine", "URLSession"]},
+    {"topic": "Objective-C ownership and objects", "file": "references/mobile-languages/objective-c-ownership-and-objects.md", "summary": "Open when reviewing Objective-C or Objective-C++ code for ARC ownership, block captures and timers, property attributes, initializers, nil and NSNull, or Foundation collection, string and range bugs.", "keywords": ["objective-c", ".m", ".mm", "ARC", "blocks"]},
+    {"topic": "Objective-C runtime and concurrency", "file": "references/mobile-languages/objective-c-runtime-and-concurrency.md", "summary": "Open when reviewing Objective-C code for protocol and selector calls, categories and swizzling, Core Foundation bridging, NSError contracts, queues and main-thread UI, KVO, secure decoding or tests.", "keywords": ["swizzling", "Core Foundation", "GCD", "KVO", "NSSecureCoding"]},
+    {"topic": "ArkTS", "file": "references/mobile-languages/arkts.md", "summary": "Open when reviewing HarmonyOS ArkTS components for state decorators, lifecycle cleanup, build method side effects, LazyForEach keys or resource references.", "keywords": ["arkts", ".ets", "HarmonyOS", "ArkUI"]}
+  ]
+}

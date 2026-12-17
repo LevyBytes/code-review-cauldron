@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Agent skill: context and review", "file": "references/open-code-review-agents/review-skill-workflow.md", "summary": "Open when reading how Open Code Review's own agent skill gathers business context and runs its review command.", "keywords": ["agent skill", "business context", "ocr review"]},
+    {"topic": "Agent skill: report, fix and custom rules", "file": "references/open-code-review-agents/review-skill-report-fix-and-rules.md", "summary": "Open when reading how Open Code Review's agent skill verifies and reports findings, fixes them and sets custom rules.", "keywords": ["verify", "fix", "custom rules"]},
+    {"topic": "Agent skill: options and troubleshooting", "file": "references/open-code-review-agents/review-skill-options-and-troubleshooting.md", "summary": "Open when reading the agent skill's advanced review options, gotchas, validation and troubleshooting notes.", "keywords": ["options", "gotchas", "troubleshooting"]},
+    {"topic": "Delegate skill: preview and rules", "file": "references/open-code-review-agents/delegate-skill-preview-and-rules.md", "summary": "Open when reading the delegate skill's frontmatter and its preview and rule steps, which the planner replaces.", "keywords": ["delegate", "preview", "rule groups"]},
+    {"topic": "Delegate skill: commands and gotchas", "file": "references/open-code-review-agents/delegate-skill-reference-and-gotchas.md", "summary": "Open when reading the delegate skill's command reference, shared flags, oversized background context and version notes.", "keywords": ["sub-commands", "flags", "background context"]},
+    {"topic": "Review slash command", "file": "references/open-code-review-agents/review-command.md", "summary": "Open when reading the slash command prompt that starts Open Code Review's full review.", "keywords": ["slash command", "review"]},
+    {"topic": "Delegate review slash command", "file": "references/open-code-review-agents/delegate-review-command.md", "summary": "Open when reading the slash command prompt that starts a delegated review with the host agent's model.", "keywords": ["slash command", "delegate"]},
+    {"topic": "QCA system prompt", "file": "references/open-code-review-agents/qca-system-prompt.md", "summary": "Open when reading the host system prompt for QCA Forward Mode, which hands review reasoning to the host model.", "keywords": ["QCA", "system prompt", "forward mode"]},
+    {"topic": "Connection test prompt", "file": "references/open-code-review-agents/connection-test.md", "summary": "Open when reading the prompt Open Code Review uses to test its model connection.", "keywords": ["connection test", "selftest"]}
+  ]
+}
