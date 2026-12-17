@@ -149,6 +149,71 @@ class PlanningBoundaries(unittest.TestCase):
         for budget in (1, 4, 8):
             self.assertEqual(run(budget), {"state": "unusable"})
 
+    def test_repeated_edges_and_dense_graph(self):
+        graph = self.repo / "graph.json"
+        def run(edges, budget):
+            graph.write_text(json.dumps({"dependencies": edges}), encoding="utf-8")
+            with patch.object(review_plan.review_impact, "MAX_ENTRIES", budget):
+                return review_plan.review_impact.impact(graph, [["a"]], ["a"], lambda p: False, lambda p: b"")
+        repeated = run({"a": ["b"] * 500}, 2)
+        single = run({"a": ["b"]}, 2)
+        self.assertEqual(repeated["state"], "available")
+        for field in ("paths", "group_context"):
+            self.assertEqual(repeated[field], single[field])
+        dense = {name: list("bcde") for name in "abcde"}
+        self.assertEqual(run(dense, 10), {"state": "unusable"})
+        self.assertEqual(run(dense, 20)["group_context"], [list("bcde")])
+
+    def test_workspace_retains_owner_metadata_without_reads(self):
+        self.options.exclude = ["a.py", ".env"]
+        (self.repo / "b.py").write_bytes(b"pass\n")
+        with patch.object(review_plan, "git") as git:
+            git.side_effect = [b"\n", b"a"*40, b"a.py\0a.py\0b.py\0.env\0", b"",
+                               b"A\0b.py\0", b""]
+            with patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
+                plan = review_plan.build_plan(self.repo, self.options)
+            self.assertEqual([call.args[2] for call in read.call_args_list], ["b.py"])
+            self.assertIn(":(exclude,literal)a.py", git.call_args_list[-2].args)
+            self.assertEqual(plan["diff_args"][:2], ["--literal-pathspecs", "diff"])
+            self.assertEqual(plan["groups"], [["b.py"]])
+            self.assertEqual(plan["excluded"], [{"path": "a.py", "status": "tracked", "reason": "excluded by --exclude"}])
+            self.assertEqual([r["path"] for r in plan["risk_inventory"]], ["a.py", "b.py"])
+            self.assertEqual(plan["risk_inventory"][0]["reason"], "excluded by --exclude")
+
+    def test_range_handoff_uses_literal_paths(self):
+        self.options.mode, self.options.from_ref = "range", "main"
+        with patch.object(review_plan, "git", side_effect=[b"\n", b"tip", b"base", b"M\0[a].py\0"]):
+            meta, records = review_plan.collect(self.repo, self.options, self.config)
+        self.assertEqual(meta["diff_args"][:2], ["--literal-pathspecs", "diff"])
+        self.assertEqual(meta["diff_args"][-1], "--")
+        self.assertEqual(records[0]["path"], "[a].py")
+
+    def test_indirect_targets_do_not_reach_review_groups(self):
+        source = self.repo / ".env"
+        source.write_bytes(b"sentinel")
+        alias = self.repo / "alias.py"
+        alias.hardlink_to(source)
+        (self.repo / "ordinary.py").write_bytes(b"\0")
+        for mode, status in (("tree", "existing"), ("workspace", "untracked")):
+            self.options.mode = mode
+            records = [{"path": name, "status": status} for name in ("alias.py", "ordinary.py")]
+            with patch.object(review_plan, "collect", return_value=({"mode": mode}, records)):
+                plan = review_plan.build_plan(self.repo, self.options)
+            self.assertEqual(plan["groups"], [["ordinary.py"]])
+            self.assertIn("unsafe local target", plan["excluded"][0]["reason"])
+            self.assertEqual(plan["risk_inventory"][0]["reason"], plan["excluded"][0]["reason"])
+            self.assertEqual(plan["risk_inventory"][1]["signals"][0]["kind"], "unavailable")
+            self.assertNotIn("sentinel", json.dumps(plan))
+
+    def test_symlink_does_not_reach_manual_fallback(self):
+        self.options.mode = "tree"
+        records = [{"path": "linked.m", "status": "existing"}]
+        with patch.object(review_plan, "collect", return_value=({"mode": "tree"}, records)), \
+                patch.object(Path, "is_symlink", return_value=True):
+            plan = review_plan.build_plan(self.repo, self.options)
+        self.assertEqual(plan["groups"], [])
+        self.assertIn("unsafe local target", plan["excluded"][0]["reason"])
+
     def test_git_environment_and_hash_only(self):
         with patch.object(review_plan.subprocess, "run", return_value=SimpleNamespace(
                 returncode=0, stdout=b"f"*64+b"\n")) as run:
@@ -166,7 +231,7 @@ class PlanningBoundaries(unittest.TestCase):
         with patch.object(review_plan, "git") as git:
             git.side_effect = [b"\n", b"child", b"first", b"M\0a.py\0"]
             meta, files = review_plan.collect(self.repo, self.options, self.config)
-            self.assertEqual(meta["diff_args"][0], "diff")
+            self.assertEqual(meta["diff_args"][:2], ["--literal-pathspecs", "diff"])
             self.assertEqual(meta["diff_args"][-3:], ["first", "child", "--"])
             self.assertIn("--find-renames=100%", git.call_args.args)
             self.assertEqual(files[0]["status"], "modified")

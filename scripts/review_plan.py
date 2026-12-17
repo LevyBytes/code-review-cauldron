@@ -34,6 +34,8 @@ RULE_MAP = SKILL / "assets" / "rule-map.json"
 EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
 READ_ONLY_GIT = {"rev-parse", "ls-files", "diff", "merge-base", "show"}
 PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
+# Only the review handoff takes literal paths. Inventory needs Git exclusion pathspecs.
+REVIEW_PATCH = ["--literal-pathspecs", *PATCH]
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "type-changed",
           "U": "unmerged", "X": "unknown"}
 PROBE = "\x00probe"
@@ -250,8 +252,15 @@ def workspace_exclusions(repo, config, options):
         if drivers.intersection(attrs[2::3]):
             raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
     # Even a name-only worktree diff may compare bytes when stat data changed.
-    return [":(exclude,literal)" + item["path"] for item in parse_paths(tracked, "existing")
-            if protected_path(item["path"], config["exclusions"]) or any_match(options.exclude, item["path"])]
+    pathspecs, owner_excluded = [], []
+    for path in dict.fromkeys(item["path"] for item in parse_paths(tracked, "tracked")):
+        if not protected_path(path, config["exclusions"]):
+            if not any_match(options.exclude, path):
+                continue
+            # Comparing the worktree would read content. Do not claim a change.
+            owner_excluded.append({"path": path, "status": "tracked"})
+        pathspecs.append(":(exclude,literal)" + path)
+    return pathspecs, owner_excluded
 
 
 def inside_checkout(repo):
@@ -277,16 +286,16 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
             base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
         except GitError:
             base = empty_tree(repo)
-        excluded = workspace_exclusions(repo, config, options)
-        meta.update({"base": base, "diff_args": [*PATCH, base, "--"]})
+        excluded, owner_excluded = workspace_exclusions(repo, config, options)
+        meta.update({"base": base, "diff_args": [*REVIEW_PATCH, base, "--"]})
         tracked = parse_name_status(git(repo, *PATCH, "--name-status", "-z", base, "--", *excluded))
         untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
-        return meta, tracked + untracked
+        return meta, tracked + owner_excluded + untracked
     if options.mode == "range":
         target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
         merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()
         meta.update({"from": options.from_ref, "to": target, "merge_base": merge_base,
-                     "diff_args": [*PATCH, merge_base, target, "--"]})
+                     "diff_args": [*REVIEW_PATCH, merge_base, target, "--"]})
         return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames=100%", merge_base, target, "--"))
     commit = git(repo, "rev-parse", "--verify", f"{options.commit}^{{commit}}").decode().strip()
     try:
@@ -297,7 +306,7 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
             raise GitError("first parent unavailable locally; cannot inventory this commit") from None
         parent = empty_tree(repo)
     meta.update({"commit": commit, "parent": parent,
-                 "diff_args": [*PATCH, parent, commit, "--"]})
+                 "diff_args": [*REVIEW_PATCH, parent, commit, "--"]})
     return meta, parse_name_status(git(repo, "diff", "--name-status", "-z", "--find-renames=100%", parent, commit, "--"))
 
 
@@ -326,6 +335,8 @@ def build_plan(repo: Path, options) -> dict:
     protected = lambda path: protected_path(path, config["exclusions"])
     def blocked(path):
         return protected(path) or any_match(options.exclude, path)
+    def unsafe_local(path):
+        return snapshot is None and not evidence.safe_local_target(repo / path)
     for auxiliary in (options.graph, options.previous):
         if auxiliary and Path(auxiliary).resolve().is_relative_to(repo):
             raise ValueError("use trusted inputs outside the reviewed folder")
@@ -351,7 +362,13 @@ def build_plan(repo: Path, options) -> dict:
             admitted.append(record)
     inventory = risk.inventory(admitted)
     for row, record in zip(inventory, admitted):
+        if any_match(options.exclude, record["path"]):
+            row["reason"] = "excluded by --exclude"
+            excluded.append({**record, "reason": row["reason"]})
+            continue
         verdict, value = classify(record["path"], record["status"], config, options)
+        if verdict == "review" and unsafe_local(record["path"]):
+            verdict, value = "excluded", "unsafe local target; do not follow or open"
         if verdict != "review":
             row["reason"] = value
             excluded.append({**record, "reason": value})
@@ -386,7 +403,8 @@ def build_plan(repo: Path, options) -> dict:
             "groups": group_files([item["path"] for item in files], options.group_size),
             "counts": {"files": len(files), "excluded": len(excluded)}}
     paths = [r["path"] for r in admitted]
-    plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths, blocked, read)
+    plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths,
+                                          lambda path: blocked(path) or unsafe_local(path), read)
     rules = {str(p.relative_to(SKILL)): evidence.digest(p.read_bytes())
              for folder in ("scripts", "assets", "references")
              for p in (SKILL / folder).rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".json")}

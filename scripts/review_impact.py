@@ -22,6 +22,7 @@ def impact(graph, groups, paths, protected, read):
         if (not isinstance(edges, dict) or not isinstance(sensitive, list)
                 or not all(isinstance(values, list) for values in edges.values())):
             raise ValueError
+        edges = {caller: set(targets) for caller, targets in edges.items()}
         reverse = defaultdict(set)
         for caller, targets in edges.items():
             for target in targets:
@@ -31,6 +32,7 @@ def impact(graph, groups, paths, protected, read):
             raise ValueError
         rows, relevant = {}, set()
         remaining = MAX_ENTRIES
+        visits = MAX_ENTRIES
         for path in paths:
             if path not in nodes:
                 rows[path] = {"reach": "unknown"}
@@ -42,6 +44,9 @@ def impact(graph, groups, paths, protected, read):
             while pending:
                 node = pending.pop()
                 for neighbor in reverse[node]:
+                    visits -= 1
+                    if visits < 0:
+                        return {"state": "unusable"}
                     if neighbor not in seen:
                         remaining -= 1
                         if remaining < 0:
@@ -53,6 +58,9 @@ def impact(graph, groups, paths, protected, read):
             while pending:
                 node = pending.pop()
                 for neighbor in edges.get(node, []):
+                    visits -= 1
+                    if visits < 0:
+                        return {"state": "unusable"}
                     if neighbor not in dependencies:
                         remaining -= 1
                         if remaining < 0:

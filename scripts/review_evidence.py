@@ -21,6 +21,15 @@ def safe(path):
                     for part in path.lower().split("/")))
 
 
+def safe_local_target(target):
+    """Reject indirect and nonregular targets before assigning a local read."""
+    try:
+        return (not target.is_symlink() and target.resolve(strict=True) == target
+                and target.is_file() and target.stat().st_nlink == 1)
+    except (OSError, RuntimeError):
+        return False
+
+
 def read(repo, ref, path, git, protected):
     if not safe(path) or protected(path):
         raise ValueError("protected or unsafe source")
@@ -29,7 +38,7 @@ def read(repo, ref, path, git, protected):
             raise ValueError("expected a resolved revision")
         return git(repo, "show", "--no-textconv", f"{ref}:{path}")
     target = repo / path
-    if target.resolve() != target or target.is_symlink() or not target.is_file() or target.stat().st_nlink > 1:
+    if not safe_local_target(target):
         raise ValueError("source unavailable")
     with target.open("rb") as handle:
         return handle.read(LIMIT + 1)
