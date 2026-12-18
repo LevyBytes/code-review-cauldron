@@ -231,6 +231,13 @@ class Pipeline(unittest.TestCase):
         report["tickets"] = [dict(ticket="#2", conclusion="met", evidence="a"),
                              dict(ticket="https://github.com/a/b/issues/2", conclusion="unmet", evidence="b")]
         self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
+        report["tickets"][1]["ticket"] += "#issuecomment-5"
+        self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
+        report["tickets"].pop()
+        report["groups"] = []
+        self.assertTrue(self.validate(plan, report)["ok"])
+        report["files"] = [dict(path="app.py", status="M", state="reviewed")]
+        self.assertIn("mixed_submissions", [p["code"] for p in self.validate(plan, report)["problems"]])
 
     def test_clean_report_bound_to_source_and_revision(self):
         plan = self.plan()

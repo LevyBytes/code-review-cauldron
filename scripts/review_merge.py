@@ -8,7 +8,7 @@ ORDER = ("critical", "high", "medium", "low")
 
 
 def ticket_key(text, project):
-    match = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)/?", text)
+    match = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)/?(?:[?#].*)?", text)
     if match:
         return match[1].lower() + "#" + match[2]
     if project and re.fullmatch(r"#\d+", text):
@@ -26,7 +26,7 @@ def combine(plan, report, add):
                    "findings": report.get("findings", []), "tickets": report.get("tickets", [])}] if expected else []
         if not expected and (report.get("files") or report.get("findings")):
             add("unexpected_files", "empty plan")
-    elif any(report.get(field) for field in ("files", "findings", "tickets")):
+    elif any(report.get(field) for field in ("files", "findings", "tickets")[:3 if expected or groups else 2]):
         add("mixed_submissions", "place all files, findings and tickets in groups")
     seen, files, findings, tickets = set(), [], defaultdict(list), defaultdict(list)
 
