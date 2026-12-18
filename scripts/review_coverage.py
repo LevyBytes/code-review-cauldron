@@ -1,7 +1,7 @@
 """Check a review report record against its plan before the report is written for people.
 
 Usage:
-  python review_coverage.py --repo PATH --plan PLAN.json --report REPORT.json [--previous RESULT.json]
+  python review_coverage.py --repo PATH --plan PLAN.json --report REPORT.json [--previous RESULT.json [--check-only]]
 
 Checks that every planned file is accounted for exactly once as reviewed or skipped with a reason, that
 findings point at reviewed files with valid line ranges, categories and severities, and that the summary

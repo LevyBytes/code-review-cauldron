@@ -13,6 +13,8 @@ def ticket_key(text, project):
         return match[1].lower() + "#" + match[2]
     if project and re.fullmatch(r"#\d+", text):
         return project.lower() + text
+    if re.fullmatch(r"[^/\s#]+/[^/\s#]+#\d+", text):
+        return text.lower()
     return text
 
 

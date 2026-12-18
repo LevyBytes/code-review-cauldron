@@ -233,6 +233,10 @@ class Pipeline(unittest.TestCase):
         self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
         report["tickets"][1]["ticket"] += "#issuecomment-5"
         self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
+        report["tickets"][0]["ticket"] = "A/B#2"
+        self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
+        self.assertEqual(merge.ticket_key("A/C#2", "a/b"), "a/c#2")
+        self.assertEqual(merge.ticket_key("JIRA-7", "a/b"), "JIRA-7")
         report["tickets"].pop()
         report["groups"] = []
         self.assertTrue(self.validate(plan, report)["ok"])

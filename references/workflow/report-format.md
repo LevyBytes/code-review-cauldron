@@ -43,7 +43,7 @@ Anchor each finding on a file marked reviewed by its own group. Record dependenc
 
 For multiple groups replace top level files, findings and tickets with `groups`. Supply each group's one based `group` number, `state` (reviewed, skipped or failed), `files`, `findings` and optional `tickets`. Keep the global summary, dispositions and a top level `interactions` account of producer and consumer behavior across groups. Missing, failed or skipped groups need follow up before acceptance.
 
-For each ticket provide `ticket`, `conclusion` and `evidence`. Supply top level `project` such as `org/repo` to match shorthand with GitHub URLs. Findings sharing an ID retain all observations and the strongest severity. Resolve conflicting observations in `reconciliations` with a written explanation keyed by `finding:ID` or `ticket:org/repo#12`. Separate unrelated failures before merging.
+For each ticket provide `ticket`, `conclusion` and `evidence`. Supply top level `project` such as `org/repo` to match shorthand with GitHub URLs. Findings sharing an ID retain all observations and the strongest severity. Resolve conflicting observations in `reconciliations` with a written explanation keyed by `finding:ID` or `ticket:org/repo#12`. Ticket keys are lowercase, and GitHub links reduce to the same `org/repo#12` form. Separate unrelated failures before merging.
 
 For every inventory signal supply exactly one `dispositions` entry using its current ID, evidence and a state of confirmed, harmless or unverified. Retain all signals in the human report. Keep skipped files distinct from exclusions.
 
