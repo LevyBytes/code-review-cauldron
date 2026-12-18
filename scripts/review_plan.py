@@ -316,8 +316,8 @@ def workspace_changes(repo, base, config, options, metadata=None):
                 blob.update(f"blob {len(data)}\0".encode("ascii"))
                 blob.update(data)
                 if mode and blob.hexdigest() == oid and "old_mode" not in record:
-                    if filemode and metadata is not None:
-                        metadata.setdefault("_omitted_modes", {})[path] = local_mode
+                    if metadata is not None:
+                        metadata.setdefault("_omitted", {})[path] = (evidence.digest(data), record.get("worktree_mode"))
                     continue
                 record["_observed"] = evidence.digest(data)
                 records.append(record)
@@ -399,7 +399,7 @@ def build_plan(repo: Path, options) -> dict:
               "exclusions": json.loads(EXCLUSIONS.read_text(encoding="utf-8"))}
     options.read_head = lambda path: ""
     meta, records = collect(repo, options, config)
-    omitted_modes = meta.pop("_omitted_modes", {})
+    omitted = meta.pop("_omitted", {})
     snapshot = meta.get("commit")
     if options.mode == "range":
         snapshot = meta["to"]
@@ -498,14 +498,17 @@ def build_plan(repo: Path, options) -> dict:
     plan["reuse"] = history.reuse(plan, previous)
     if "index_digest" in meta and evidence.digest(evidence.index_listing(repo, git, workspace=True)) != meta["index_digest"]:
         raise GitError("Git index changed or untracked paths changed during planning; rerun with a stable workspace")
-    # Unstaged chmod does not alter the index, and omitted files have no later verifier.
-    for path, expected in omitted_modes.items():
+    # Unstaged edits do not alter the index. Omitted files have no later verifier.
+    for path, (expected_digest, expected_mode) in omitted.items():
         try:
-            current = (repo / path).lstat()
-        except OSError as error:
+            expected = {"worktree_mode": expected_mode} if expected_mode is not None else None
+            current = evidence.read(repo, None, path, git, blocked, expected)
+        except evidence.StaleSource as error:
+            raise GitError(f"Workspace mode changed for {path!r}; rerun workspace planning") from error
+        except (OSError, ValueError, RuntimeError) as error:
             raise GitError(f"Cannot recheck {path!r}; rerun workspace planning") from error
-        if evidence.executable_mode(current) != expected:
-            raise GitError(f"Workspace mode changed for {path!r}; rerun workspace planning")
+        if evidence.digest(current) != expected_digest:
+            raise GitError(f"Workspace content changed for {path!r}; rerun workspace planning")
     return plan
 
 
