@@ -4,7 +4,7 @@
 
 Claude Code, Codex and other coding agents can draw on 70 rule documents from [Open Code Review](https://github.com/alibaba/open-code-review) and review prompts from both that project and [PR-Agent](https://github.com/The-PR-Agent/pr-agent). The skill selects rules for the files that changed. You can use it without installing either upstream tool.
 
-**Status: early draft.** The planner can now select rules and flag changes for investigation. The coverage checker is still pending.
+The [coverage checker](references/workflow/report-format.md) compares the report with the review plan, checks quoted code against the source and combines findings across groups. It flags missing evidence and shows which files the reviewer skipped.
 
 [Try a review](#use) · [Browse the rules](#whats-inside) · [Check the sources](references/source-provenance.md)
 
@@ -237,6 +237,7 @@ For a focused review, try one of these questions.
 | File or folder | Contents |
 | --- | --- |
 | `scripts/review_plan.py` | Groups files and selects review rules. Secret exclusions match known paths only. Credentials in other files can still be read. Add each additional credential path with `--exclude` before planning. |
+| `scripts/review_coverage.py` | Validates file coverage and evidence, reconciles findings and returns a report with local history. Supply `--repo` for version 2 plans. |
 | `assets/rule-map.json` | 70 path rules that pick the rule pages for a file, including the first-line test that tells Objective-C `.m` files from MATLAB. |
 | `assets/review-exclusions.json` | Secret paths, 136 exclusion patterns in five groups, and 156 reviewable file extensions. |
 | `assets/licenses/` | The MIT License text that PR-Agent's material requires. |
