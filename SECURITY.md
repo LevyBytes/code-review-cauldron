@@ -1,6 +1,6 @@
 # Security policy
 
-**Status: early draft.** The reference library is ready for manual reviews. The planner and coverage checker are not included in this release. The workflow pages also describe those upcoming commands.
+**Status: early draft.** The planner can now select rules and flag changes for investigation. The coverage checker is still pending.
 
 ## Supported versions
 
@@ -18,3 +18,4 @@ Keep working exploits, and files made to trigger a problem, out of public issues
 
 - **Pages are read as text.** Installing or loading the skill runs nothing: an agent reads `SKILL.md` and the reference pages as text when a task calls for them. A page that tells an agent to send your data somewhere, to turn off its permission prompts, or to run a command without showing it to you is in scope for a report.
 - **Commands in pages are examples.** Your agent runs a command or code from a page only through its own tools, as its permission settings allow.
+- **Review planning.** The planner uses read-only Git operations to list changes and read source snapshots. It inspects eligible files, including old and new content, and can read a supplied dependency graph and previous review. It excludes protected paths and writes the requested plan outside the reviewed repository.

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "matching": "Globs over repository-relative paths with / separators, compared case-insensitively. Secret paths are checked first and are never opened; then the excluded groups in order; then the reviewable types.",
+  "secret_paths": {
+    "patterns": ["**/.ssh/**", "**/id_rsa", "**/id_dsa", "**/id_ecdsa", "**/id_ed25519", "**/.netrc", "**/_netrc", "**/.npmrc", "**/.pypirc",
+      "**/.dockercfg", "**/secrets/**", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx"],
+    "env_file_names": [".env"],
+    "env_file_prefixes": [".env."],
+    "env_file_examples": [".env.example", ".env.sample", ".env.template"]
+  },
+  "excluded": [
+    {"reason": "test code or fixture", "include_flag": "--include-tests", "patterns": [
+      "**/*_test.go", "**/src/test/java/**/*.java", "**/src/test/**/*.{kt,kts}", "**/*Test.fs", "**/*.test.{js,jsx,ts,tsx,mts,cts}",
+      "**/*.spec.{js,jsx,ts,tsx,mts,cts}", "**/__tests__/**", "**/test/**/*_test.py", "**/tests/**/*_test.py", "**/*_test.py", "**/test_*.py",
+      "**/*_spec.rb", "**/spec/**/*_spec.rb", "**/*Test.java", "**/*Tests.java", "**/*_test.rs", "**/*_tests.rs", "**/tests.rs",
+      "**/tests/**/*.rs", "**/benches/**/*.rs", "**/*_{test,tests,unittest,benchmark}.{c,cc,cpp,cxx}",
+      "**/{test,tests,unittests}/**/*.{c,h,cc,cpp,cxx,hpp,hxx}", "**/{bench,benchmarks}/**/*.{c,h,cc,cpp,cxx,hpp,hxx}", "**/*.test.ets",
+      "**/test/**/*.jl", "**/test/**/*.hs", "**/*Spec.hs", "**/test/**/*.lhs", "**/*Spec.lhs", "**/tests/**/*.nim", "**/tests/**/*.nu",
+      "**/test/**/*.nu", "**/*_test.nu", "**/test_*.nu", "**/test-*.nu", "**/tests/**/*.R", "**/test/**/*.{clj,cljs,cljc}",
+      "**/*_test.{clj,cljs,cljc}", "**/__snapshots__/**", "**/*.snap", "**/testdata/**", "**/fixtures/**", "**/*Test.swift",
+      "**/*Tests.swift", "**/Tests/**/*.swift", "**/tests/**/*.elm", "**/test/**/*.zig", "**/*_test.zig", "**/tests/**/*.move",
+      "**/*_test.move", "**/*_tests.move", "**/test/**/*.ml", "**/tb_*.{v,sv,vhd,vhdl}", "**/*_tb.{v,sv,vhd,vhdl}", "**/*.t.sol",
+      "**/test/**/*.sol", "**/tests/**/*.sol", "**/test/**/*.vy", "**/tests/**/*.vy"]},
+    {"reason": "generated code", "patterns": [
+      "**/*.generated.*", "**/*.gen.go", "**/*_gen.go", "**/*generated.go", "**/*.pb.go", "**/*.pb.cc", "**/*.pb.h", "**/*_pb2.py",
+      "**/*.pb.swift", "**/*.pb.rb", "**/*.pb.php", "**/kitex_gen/**/*.go", "**/*.capnp.h", "**/*.capnp.go", "**/*.capnp.ts",
+      "**/*_capnp.rs", "**/*_capnp.py", "**/__generated__/**", "**/openapi_client/**", "**/openapi_server/**", "**/swagger.json",
+      "**/swagger.yaml", "**/*.graphql.ts", "**/*.graphql.js", "**/*_grpc.py", "**/*Grpc.java", "**/*Grpc.cs", "**/*_grpc.ts",
+      "**/*_grpc.js"]},
+    {"reason": "dependency or vendored code", "patterns": [
+      "**/node_modules/**", "**/bower_components/**", "**/.pnpm-store/**", "**/.yarn/{cache,unplugged,releases,sdks,patches}/**",
+      "**/.pnp.cjs", "**/.pnp.loader.mjs", "**/oh_modules/**", "**/vendor/**", "**/.bundle/**", "**/site-packages/**", "**/Pods/**",
+      "**/Carthage/**", "lib/**/*.sol"]},
+    {"reason": "lock file or minified asset", "patterns": [
+      "**/package-lock.json", "**/pnpm-lock.yaml", "**/npm-shrinkwrap.json", "**/.terraform.lock.hcl", "**/*.min.{js,css}"]},
+    {"reason": "build output or cache", "patterns": [
+      "**/dist/**", "**/.next/**", "**/.nuxt/**", "**/.svelte-kit/**", "**/.astro/**", "**/.turbo/**", "**/.angular/**",
+      "**/.parcel-cache/**", "**/.docusaurus/**", "**/target/**", "**/.gradle/**", "**/__pycache__/**", "**/.venv/**", "**/venv/**",
+      "**/*.egg-info/**", "**/.tox/**", "**/.mypy_cache/**", "**/.pytest_cache/**", "**/.ruff_cache/**", "**/.build/**", "**/obj/**",
+      "**/.dart_tool/**", "**/.terraform/**", "**/.stack-work/**", "**/coverage/lcov-report/**", "**/.ipynb_checkpoints/**",
+      "**/.cpcache/**", "**/.shadow-cljs/**", "**/resources/public/js/compiled/**/*.{js,cljs,cljc,edn}", "**/build/**/*.move"]}
+  ],
+  "reviewable_extensions": [
+    ".java", ".kt", ".kts", ".scala", ".sc", ".groovy", ".py", ".pyi", ".ipynb", ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs",
+    ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".cu", ".cuh", ".hip", ".cs", ".vb", ".fs", ".fsi", ".fsx", ".go", ".rs", ".rb",
+    ".rake", ".gemspec", ".php", ".phtml", ".swift", ".m", ".mm", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".psm1", ".psd1", ".sql",
+    ".css", ".scss", ".sass", ".less", ".html", ".htm", ".ftl", ".ftlh", ".ftlx", ".hbs", ".handlebars", ".mustache", ".jinja2", ".jinja",
+    ".j2", ".pug", ".jade", ".haml", ".slim", ".erb", ".astro", ".vue", ".svelte", ".xml", ".yaml", ".yml", ".json", ".json5", ".jsonc",
+    ".toml", ".ini", ".gradle", ".cmake", ".r", ".rmd", ".lua", ".pl", ".pm", ".ex", ".exs", ".erl", ".hrl", ".ets", ".dart", ".tf", ".tofu",
+    ".hcl", ".tfvars", ".graphql", ".gql", ".prisma", ".jl", ".bicep", ".bicepparam", ".proto", ".nix", ".hs", ".lhs", ".nim", ".nims",
+    ".nimble", ".nu", ".elm", ".properties", ".po", ".pot", ".jsonnet", ".libsonnet", ".zig", ".zon", ".thrift", ".capnp", ".bzl", ".bazel",
+    ".star", ".ml", ".mli", ".re", ".rei", ".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".sol", ".vy", ".vyi", ".rego", ".glsl", ".vert",
+    ".frag", ".comp", ".hlsl", ".wgsl", ".metal", ".ejs", ".liquid", ".njk", ".nunjucks", ".clj", ".cljs", ".cljc", ".edn", ".move", ".dhall"
+  ]
+}

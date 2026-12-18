@@ -19,8 +19,8 @@ The cauldron grows by folding in review rules from new sources. Each addition ke
 
 ## Wiring a page in
 
-1. Add a rule to the rule map, above any broader pattern that would match first.
-2. Add the file extension to `reviewable_extensions` in the exclusion list when it is new, and add the source's test, generated, dependency or build patterns to the matching group.
+1. Add a rule to [the rule map](../../assets/rule-map.json), above any broader pattern that would match first.
+2. Add the file extension to `reviewable_extensions` in [the exclusion list](../../assets/review-exclusions.json) when it is new, and add the source's test, generated, dependency or build patterns to the matching group.
 3. Add a route to the area's `INDEX.md` and an entry to its `topics.json`.
 4. Add the source to [source provenance](../source-provenance.md) and to the `NOTICE` file, with its copyright, license and what was copied. Bundle the license text under `assets/licenses/` when the license requires its text to travel with copies.
 5. Run the self-tests: `python -m unittest discover -s scripts/tests`. They fail when a mapped page is missing or a rule page is not mapped.

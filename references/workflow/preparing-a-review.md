@@ -17,7 +17,7 @@ A range compares the merge base with the target, so it leaves out staged, unstag
 python "<skill>/scripts/review_plan.py" --repo "<repository>" --mode range --from main --out "<work folder>/plan.json"
 ```
 
-The planner runs read-only Git commands (`rev-parse`, `ls-files`, `diff`, `merge-base`, `show`) with optional locks and the file system monitor off. It pins the range target, reads old and new source for comparison and writes only the requested plan outside the repository. Keep all review records and auxiliary inputs in a trusted folder outside the review. Run `review_plan.py --help` for every option.
+Supply the Git worktree root or a standalone folder in tree mode. The planner disables lazy fetching, optional locks and the file system monitor. It refuses workspace comparison when a tracked path uses a configured clean or process filter. Range and commit comparisons recognize exact renames only. Workspace moves can appear as separate deletions and additions. Tracked protected paths are omitted before workspace comparison. Keep review records outside the repository. Run [`review_plan.py --help`](../../scripts/review_plan.py) for every option.
 
 ## Review the risk inventory
 
@@ -31,7 +31,7 @@ Repeat `--risk-literal TEXT` for project checks. Use public, case sensitive subs
 
 ## Trace structural impact and prior work
 
-Supply an optional local `--graph FILE` from a trusted source for the same snapshot. Each key consumes the paths it lists. Include isolated files with empty arrays.
+Supply an optional local `--graph FILE` from a trusted source for the same snapshot. Each key consumes the paths it lists. Include isolated files with empty arrays. The graph check hashes relevant dependencies without existing digests, including lockfiles excluded from ordinary review. Use `--exclude` for paths that must stay unread.
 
 ```json
 {"dependencies":{"ui.py":["service.py"],"service.py":["config.py"],"config.py":[]},"sensitive":["config.py"]}
@@ -45,7 +45,7 @@ Treat `reuse` as advice. Only consider unchanged or equivalent results after che
 
 ## Leave these out
 
-The planner drops these files and records why; the exclusion list holds every pattern.
+The planner drops these files and records why; [the exclusion list](../../assets/review-exclusions.json) holds every pattern.
 
 - Secret paths: `.env` and `.env.*` files other than `.env.example`, `.env.sample` and `.env.template`; `.ssh/` and `secrets/` folders; private keys and certificates (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`); `.netrc`, `.npmrc`, `.pypirc` and `.dockercfg`. Never open them, not even to confirm what they hold.
 - Test code and fixtures: `*_test.go`, `test_*.py`, `*.spec.ts`, `__tests__/`, `src/test/java/`, Rust `tests/` and `benches/`, snapshots and `testdata/`. Include them with `--include-tests` when the owner asks.
@@ -56,11 +56,15 @@ The planner drops these files and records why; the exclusion list holds every pa
 - Files of a type the cauldron has no review use for, such as images and archives.
 - Deleted files retain the status `deleted` even if another exclusion reason takes precedence. [The delegation steps](../open-code-review-guidance/delegation-review-and-report.md) say when a deleted file's old side still serves as context.
 
-Extra patterns from the owner go in `--exclude`, one glob per use.
+Use `--exclude` once per additional glob. Workspace status `tracked` records an exclusion without comparing contents. Default exclusions, unsafe targets and absent `skip-worktree` paths do not imply changes. Ordinary missing files remain eligible for deletion reporting. Protected paths stay out of the inventory. Never follow symlinks or open hard links manually. Review only admitted files and replan if a target changes. An unavailable scan never overrides an exclusion.
 
 ## Read the diffs
 
-Use the Git commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Where it refers to Step 1 and the preview output, read the plan: its `mode`, `from`, `to`, `commit` and `merge_base` fill the commands. Every command there is read-only.
+For workspace reviews, the planner compares raw bytes from verified file handles with the base tree. Indexed files over 2,000,000 bytes are excluded before hashing. Report the gap. A `tracked` status means the content change is unknown, while additions and permission changes can still be established independently. Line ending conversions can appear as changes. Workspace plans omit `diff_args`. Use the recorded changed and removed line ranges, the admitted base blob and the verified current file for review and PR descriptions. Never substitute an unrestricted working tree diff. If the content no longer matches the recorded digest, replan.
+
+Report mode changes separately from text changes, even if both digests match. Compare `old_mode` in HEAD with the staged `index_mode` and, when enabled, the observed `worktree_mode`. For untracked additions, report the observed mode when present. With `core.filemode=false`, `new_mode` reflects the staged mode and local execute bits are ignored. If the index and worktree disagree, explain what the commit would include. The planner rechecks the index before returning a workspace plan. Replan after staging or a stale result.
+
+For ranges and commits, use the plan's `diff_args` in place of the example commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Set `GIT_NO_LAZY_FETCH=1`, disable the file system monitor and pass the arguments to Git in order, including `--literal-pathspecs` before `diff`. Append one admitted path as a single argument after `--`. Keep `--no-renames` and `--diff-filter=d` together to omit deleted descendants. Keep `--submodule=short` so the patch shows submodule pointers only. Nested repositories need their own review scope. Commit mode compares the first parent with the commit, including merges. Only a root commit uses the empty tree. If the parent is unavailable, report the missing comparison.
 
 PR-Agent's [reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) state the rule for what the review reads:
 
@@ -68,7 +72,7 @@ PR-Agent's [reviewer instructions](../pr-agent-guidance/reviewer-instructions.md
 
 ## Match files to rule pages
 
-The planner writes each file's rule pages from the rule map into the plan; the same steps work by hand.
+The planner writes each file's rule pages from [the rule map](../../assets/rule-map.json) into the plan; the same steps work by hand.
 
 - Entries are tried in order and the first match wins, so a specific pattern such as `.github/workflows/**/*.yml` sits above the general `**/*.{yaml,yml}`.
 - Patterns are globs over the repository-relative path with `/` separators, compared without regard to case: `**` crosses folders, `*` stays inside one name, `?` matches one character, and `{a,b}` lists alternatives.
