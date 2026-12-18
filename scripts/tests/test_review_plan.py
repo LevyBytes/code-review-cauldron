@@ -175,12 +175,12 @@ class PlanningBoundaries(unittest.TestCase):
         self.options.exclude = ["a.py", ".env"]
         (self.repo / "b.py").write_bytes(b"pass\n")
         with patch.object(review_plan, "git") as git:
-            git.side_effect = [b"\n", b"a"*40, index_listing(b"H a.py\0H a.py\0H b.py\0H .env\0"), b"",
-                               b"", b""]
+            listing = index_listing(b"H a.py\0H a.py\0H b.py\0H .env\0")
+            git.side_effect = [b"\n", b"a"*40, listing, b"", b"", b"", listing]
             with patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
                 plan = review_plan.build_plan(self.repo, self.options)
             self.assertEqual([call.args[2] for call in read.call_args_list], ["b.py"])
-            self.assertEqual(git.call_args_list[-2].args[1], "ls-tree")
+            self.assertEqual(git.call_args_list[-3].args[1], "ls-tree")
             self.assertNotIn("diff_args", plan)
             self.assertEqual(plan["groups"], [["b.py"]])
             self.assertEqual(plan["excluded"], [{"path": "a.py", "status": "tracked", "reason": "excluded by --exclude"}])
@@ -236,7 +236,8 @@ class PlanningBoundaries(unittest.TestCase):
         tree = b"".join(b"100644 blob " + b"a"*40 + b"\t" + p[2:] + b"\0"
                         for p in tracked.split(b"\0") if p)
         with patch.object(review_plan, "git") as git:
-            git.side_effect = [b"\n", b"a"*40, index_listing(tracked), b"", tree, b"", b"8", b"original"]
+            git.side_effect = [b"\n", b"a"*40, index_listing(tracked), b"", tree, b"", b"8", b"original",
+                               index_listing(tracked)]
             plan = review_plan.build_plan(self.repo, self.options)
         self.assertIn("-t", git.call_args_list[2].args)
         self.assertEqual(plan["groups"], [["present.py"]])
@@ -256,8 +257,9 @@ class PlanningBoundaries(unittest.TestCase):
         tree = old.encode() + b" blob " + oid + b"\ttool.py\0"
         def plan(policy):
             with patch.object(review_plan, "git") as git:
-                git.side_effect = [b"\n", b"a"*40, index_listing(b"H tool.py\0", old.encode()), b"core.filemode\0",
-                                   policy, tree, b"", b"5", b"pass\n"]
+                listing = index_listing(b"H tool.py\0", old.encode())
+                blob = [] if policy == b"false\n" and target.read_bytes() == b"pass\n" else [b"5", b"pass\n"]
+                git.side_effect = [b"\n", b"a"*40, listing, b"core.filemode\0", policy, tree, b"", *blob, listing]
                 result = review_plan.build_plan(self.repo, self.options)
                 self.assertEqual(git.call_args_list[4].args[1:], ("config", "--bool", "--get", "core.filemode"))
                 return result
@@ -273,6 +275,75 @@ class PlanningBoundaries(unittest.TestCase):
             item = plan(policy)["files"][0]
             self.assertTrue(item["changed"])
             self.assertEqual("old_mode" in item, policy == b"true")
+
+    def test_index_failures_do_not_abort_other_file_checks(self):
+        evidence = review_plan.evidence
+        for name in ("tracked.py", "other.py"):
+            (self.repo / name).write_bytes(b"pass")
+        plan = {"files": [{"path": "tracked.py", "index_mode": "100644", "sha256": evidence.digest(b"pass")},
+                          {"path": "other.py", "sha256": evidence.digest(b"stale")}]}
+        report = {"files": [dict(path=f["path"], state="reviewed") for f in plan["files"]]}
+        for response in (review_plan.GitError("index unavailable"), b"malformed\0"):
+            errors = []
+            with patch.object(review_plan, "git", side_effect=[response]):
+                evidence.verify(plan, report, self.repo, review_plan.git, lambda p: False,
+                                lambda code, path: errors.append((code, path)))
+            self.assertCountEqual(errors, [("stale_or_unavailable", "tracked.py"),
+                                           ("stale_or_unavailable", "other.py")])
+
+    def test_index_changed_after_unchanged_file_was_omitted(self):
+        import hashlib
+        (self.repo / "same.py").write_bytes(b"pass")
+        oid = hashlib.sha1(b"blob 4\0pass", usedforsecurity=False).hexdigest().encode()
+        tree = b"100644 blob " + oid + b"\tsame.py\0"
+        listing = index_listing(b"H same.py\0")
+        for final in (listing, index_listing(b"H same.py\0", b"100755")):
+            with patch.object(review_plan, "git", side_effect=[
+                    b"\n", b"a"*40, listing, b"core.filemode\0", b"false", tree, b"", final]):
+                if final == listing:
+                    self.assertEqual(review_plan.build_plan(self.repo, self.options)["files"], [])
+                else:
+                    with self.assertRaisesRegex(review_plan.GitError, "index changed"):
+                        review_plan.build_plan(self.repo, self.options)
+
+    def test_untracked_mode_is_bound_to_read_and_rechecked(self):
+        evidence = review_plan.evidence
+        (self.repo / "tool.py").write_bytes(b"pass")
+        report = {"files": [{"path": "tool.py", "state": "reviewed"}]}
+        for policy in (b"true", b"false"):
+            with patch.object(review_plan, "git", side_effect=[
+                    b"\n", b"a"*40, b"", b"core.filemode\0", policy, b"", b"tool.py\0", b""]), \
+                    patch.object(evidence, "executable_mode", return_value="100755"):
+                plan = review_plan.build_plan(self.repo, self.options)
+            expected = "100755" if policy == b"true" else None
+            self.assertEqual(plan["files"][0].get("worktree_mode"), expected)
+            self.assertEqual(plan["risk_inventory"][0].get("worktree_mode"), expected)
+            errors = []
+            with patch.object(evidence, "executable_mode", return_value="100644"):
+                evidence.verify(plan, report, self.repo, review_plan.git, lambda p: False,
+                                lambda code, path: errors.append(code))
+            self.assertEqual(errors, ["stale_or_unavailable"] if expected else [])
+
+    def test_over_limit_indexed_files_skip_content_without_false_modifications(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock
+        evidence = review_plan.evidence
+        for path in ("large.py", "added.py"):
+            (self.repo / path).touch()
+        handle = Mock()
+        @contextmanager
+        def oversized(path):
+            yield handle, SimpleNamespace(st_size=evidence.LIMIT + 1, st_mode=0o100644)
+        listing = index_listing(b"H large.py\0H added.py\0")
+        tree = b"100644 blob " + b"a"*40 + b"\tlarge.py\0"
+        with patch.object(evidence, "verified_local_file", oversized), patch.object(
+                review_plan, "git", side_effect=[b"\n", b"a"*40, listing, b"", tree, b"", listing]):
+            plan = review_plan.build_plan(self.repo, self.options)
+        handle.read.assert_not_called()
+        self.assertEqual(plan["groups"], [])
+        self.assertEqual({f["path"]: f["status"] for f in plan["excluded"]},
+                         {"large.py": "tracked", "added.py": "added"})
+        self.assertTrue(all("not compared" in f["reason"] for f in plan["excluded"]))
 
     def test_owner_exclusions_preserve_deletions_and_sparse_status(self):
         self.options.exclude = ["*.py"]
@@ -303,7 +374,7 @@ class PlanningBoundaries(unittest.TestCase):
         tree = b"100644 blob " + oid + b"\ttool.py\0"
         staged = index_listing(b"H tool.py\0", b"100755")
         with patch.object(review_plan, "git", side_effect=[
-                b"\n", b"a"*40, staged, b"core.filemode\0", b"false", tree, b"", b"5", b"pass\n"]):
+                b"\n", b"a"*40, staged, b"core.filemode\0", b"false", tree, b"", b"5", b"pass\n", staged]):
             plan = review_plan.build_plan(self.repo, self.options)
         item = plan["files"][0]
         self.assertEqual((item["old_mode"], item["index_mode"], item["new_mode"]), ("100644", "100755", "100755"))

@@ -248,11 +248,13 @@ def empty_tree(repo):
     return git(repo, "hash-object", "-t", "tree", "--stdin").decode().strip()
 
 
-def workspace_changes(repo, base, config, options):
-    indexed = evidence.index_entries(repo, git)
+def workspace_changes(repo, base, config, options, metadata=None):
+    indexed = evidence.index_entries(repo, git, metadata)
     keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
     filemode = (b"core.filemode" not in keys or
                 git(repo, "config", "--bool", "--get", "core.filemode").strip() == b"true")
+    if metadata is not None:
+        metadata["filemode"] = filemode
     drivers = {key[7:key.rindex(b".")] for key in keys
                if key.startswith(b"filter.") and key.endswith((b".clean", b".process"))}
     if drivers:
@@ -293,24 +295,28 @@ def workspace_changes(repo, base, config, options):
                 continue
             with evidence.verified_local_file(repo / path) as (handle, info):
                 mode, oid = original.get(path, (None, base))
-                blob = hashlib.new("sha256" if len(oid) == 64 else "sha1", usedforsecurity=False)
-                blob.update(f"blob {info.st_size}\0".encode("ascii"))
-                observed = hashlib.sha256()
-                for chunk in iter(lambda: handle.read(131072), b""):
-                    blob.update(chunk)
-                    observed.update(chunk)
                 local_mode = evidence.executable_mode(info)
                 current_mode = local_mode if filemode else index_mode or mode
                 staged_change = index_mode is not None and index_mode != mode
-                if mode and blob.hexdigest() == oid and current_mode == mode and not staged_change:
-                    continue
-                status = "added" if not mode else "modified" if mode.startswith("100") else "type-changed"
-                record = {"path": path, "status": status, "index_mode": index_mode,
-                          "_observed": observed.hexdigest()}
+                record = {"path": path, "index_mode": index_mode}
                 if filemode:
                     record["worktree_mode"] = local_mode
                 if mode and (current_mode != mode or staged_change):
                     record.update(old_mode=mode, new_mode=current_mode)
+                # Bound the read even if the file grows after fstat.
+                data = None if info.st_size > evidence.LIMIT else handle.read(evidence.LIMIT + 1)
+                if data is None or len(data) > evidence.LIMIT:
+                    record["status"] = "added" if not mode else "modified" if "old_mode" in record else "tracked"
+                    record["reason"] = f"exceeds {evidence.LIMIT} bytes; content not compared"
+                    records.append(record)
+                    continue
+                blob = hashlib.new("sha256" if len(oid) == 64 else "sha1", usedforsecurity=False)
+                blob.update(f"blob {len(data)}\0".encode("ascii"))
+                blob.update(data)
+                if mode and blob.hexdigest() == oid and "old_mode" not in record:
+                    continue
+                record["status"] = "added" if not mode else "modified" if mode.startswith("100") else "type-changed"
+                record["_observed"] = evidence.digest(data)
                 records.append(record)
         except (FileNotFoundError, NotADirectoryError):
             if tag == "S" or owner_excluded or path in original:
@@ -350,7 +356,7 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
         except GitError:
             base = empty_tree(repo)
         meta["base"] = base
-        tracked = workspace_changes(repo, base, config, options)
+        tracked = workspace_changes(repo, base, config, options, meta)
         untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
         return meta, tracked + untracked
     if options.mode == "range":
@@ -439,7 +445,10 @@ def build_plan(repo: Path, options) -> dict:
         item = {**record, "pages": value, "changed": []}
         files.append(item)
         try:
-            data = evidence.read(repo, snapshot, record["path"], git, blocked, record)
+            capture = item if record["status"] == "untracked" and meta.get("filemode") else None
+            data = evidence.read(repo, snapshot, record["path"], git, blocked, record, capture)
+            if capture is not None:
+                row["worktree_mode"] = item["worktree_mode"]
             new = evidence.lines(data)
             digest = evidence.digest(data)
             if observed.get(record["path"], digest) != digest:
@@ -483,6 +492,8 @@ def build_plan(repo: Path, options) -> dict:
     previous = load_history(options.previous)
     plan["previous_digest"] = evidence.digest(previous)
     plan["reuse"] = history.reuse(plan, previous)
+    if "index_digest" in meta and evidence.digest(evidence.index_listing(repo, git)) != meta["index_digest"]:
+        raise GitError("Git index changed during planning; rerun with a stable index")
     return plan
 
 
