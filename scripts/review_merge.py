@@ -26,6 +26,8 @@ def combine(plan, report, add):
                    "findings": report.get("findings", []), "tickets": report.get("tickets", [])}] if expected else []
         if not expected and (report.get("files") or report.get("findings")):
             add("unexpected_files", "empty plan")
+        if not expected and report.get("tickets"):
+            add("unexpected_tickets", "tickets require a planned review group")
     elif any(report.get(field) for field in ("files", "findings", "tickets")):
         add("mixed_submissions", "place all files, findings and tickets in groups")
     seen, files, findings, tickets = set(), [], defaultdict(list), defaultdict(list)
@@ -40,7 +42,10 @@ def combine(plan, report, add):
         if set(expected[index]) != {f["path"] for f in group["files"]}:
             add("group_files", str(index))
         files.extend(group["files"])
+        reviewed = {f["path"] for f in group["files"] if f.get("state") == "reviewed"}
         for item in group.get("findings", []):
+            if item.get("path") not in reviewed:
+                add("finding_outside_group", f"group {index}: {item.get('path')}")
             key = item.get("id")
             if not present(key) or item.get("severity") not in ORDER or not present(item.get("evidence")):
                 add("invalid_group_finding", str(index))
@@ -59,7 +64,7 @@ def combine(plan, report, add):
     for kind, collection in (("finding", findings), ("ticket", tickets)):
         for key, entries in collection.items():
             field = "content" if kind == "finding" else "conclusion"
-            variants = {(e.get(field), e.get("severity"), e.get("path"), e.get("category"),
+            variants = {(e.get(field), e.get("behavior"), e.get("severity"), e.get("path"), e.get("category"),
                          e.get("start_line"), e.get("end_line"), e.get("improved_code")) for e in entries}
             if len(variants) > 1:
                 name = kind + ":" + key

@@ -69,6 +69,14 @@ class Coverage(unittest.TestCase):
         report["summary"] = {"total_files": 2, "reviewed_files": 2, "skipped_files": 0, "coverage_rate": 1.0}
         self.assertEqual(codes(report).count("summary_mismatch"), 3)
 
+    def test_strict_schema_versions(self):
+        for version in (True, False, 1.0, 2.0, 0, 3, None, "1"):
+            with self.assertRaises(ValueError):
+                review_coverage.validate(dict(PLAN, schema_version=version), REPORT, None, {})
+            with self.assertRaises(ValueError):
+                review_coverage.validate(PLAN, dict(REPORT, schema_version=version), None, {})
+        self.assertTrue(review_coverage.validate(PLAN, REPORT, None, {})["ok"])
+
     def test_command_line_exit_codes(self):
         with tempfile.TemporaryDirectory() as folder:
             plan, good, bad, broken = (Path(folder) / name for name in ("plan.json", "good.json", "bad.json", "broken.json"))

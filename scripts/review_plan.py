@@ -509,6 +509,7 @@ def build_plan(repo: Path, options) -> dict:
             raise GitError(f"Cannot recheck {path!r}; rerun workspace planning") from error
         if evidence.digest(current) != expected_digest:
             raise GitError(f"Workspace content changed for {path!r}; rerun workspace planning")
+    plan["plan_id"] = evidence.digest(plan)
     return plan
 
 

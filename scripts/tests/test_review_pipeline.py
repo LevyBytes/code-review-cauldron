@@ -44,7 +44,7 @@ class Pipeline(unittest.TestCase):
             return planner.build_plan(self.repo, options)
 
     def report(self, plan):
-        return dict(files=[dict(path="app.py", status="M", state="reviewed")], findings=[finding()],
+        return dict(plan_id=plan["plan_id"], files=[dict(path="app.py", status="M", state="reviewed")], findings=[finding()],
                     summary=dict(total_files=1, reviewed_files=1, skipped_files=0, coverage_rate=1),
                     dispositions=[dict(id=s["id"], state="harmless", evidence="checked consumer")
                                   for r in plan["risk_inventory"] for s in r["signals"]])
@@ -118,7 +118,8 @@ class Pipeline(unittest.TestCase):
         item = report["findings"][0]
         item.update(start_line=1, end_line=1, existing_code="def main():")
         self.assertFalse(self.validate(plan, report)["ok"])
-        self.assertTrue(self.validate(self.plan(mode="tree"), report)["ok"])
+        tree = self.plan(mode="tree")
+        self.assertTrue(self.validate(tree, dict(report, plan_id=tree["plan_id"]))["ok"])
         item["dependency"] = dict(path="app.py", line=2, reason="enclosing function")
         self.assertTrue(self.validate(plan, report)["ok"])
 
@@ -129,7 +130,17 @@ class Pipeline(unittest.TestCase):
         item.update(improved_code="    return 2")
         self.assertFalse(self.validate(plan, report)["ok"])
         item.update(fix_status="unverified", fix_evidence="requires separate behavior check")
-        self.assertTrue(self.validate(plan, report)["ok"])
+        result = self.validate(plan, report)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["history"]["complete"])
+        item["fix_status"] = "supported"
+        self.assertTrue(self.validate(plan, report)["complete"])
+        for status in ("parser_unavailable", "preexisting_syntax_error"):
+            with patch.object(evidence, "replacement", return_value=status):
+                result = self.validate(plan, report)
+                self.assertTrue(result["ok"])
+                self.assertFalse(result["complete"])
         for code in ("return 2", "    return )"):
             item.update(improved_code=code)
             self.assertFalse(self.validate(plan, report)["ok"])
@@ -166,11 +177,11 @@ class Pipeline(unittest.TestCase):
 
     def test_groups_and_tickets(self):
         plan = dict(groups=[["producer"], ["consumer"]])
-        groups = [dict(group=i, state="reviewed", files=[dict(path=name)], findings=[finding()],
+        groups = [dict(group=i, state="reviewed", files=[dict(path=name, state="reviewed")], findings=[finding(path=name)],
                        tickets=[dict(ticket=t, conclusion="met", evidence=name)])
                   for i, name, t in [(1, "producer", "#12"), (2, "consumer", "https://github.com/a/b/issues/12")]]
         groups[1]["findings"][0]["severity"] = "critical"
-        groups[0]["findings"].extend(finding(str(i)) for i in range(30))
+        groups[0]["findings"].extend(finding(str(i), path="producer") for i in range(30))
         report = dict(project="a/b", groups=groups, interactions="consumer expects producer result")
         def run():
             errors = []
@@ -184,6 +195,9 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(len(result["findings"][0]["observations"]), 2)
         self.assertEqual(result["highest_severity"], "critical")
         self.assertEqual(len(result["tickets"]["a/b#12"]), 2)
+        groups[1]["findings"][0]["path"] = "producer"
+        self.assertIn("finding_outside_group", run()[1])
+        groups[1]["findings"][0]["path"] = "consumer"
         report.pop("interactions")
         self.assertIn("missing_interaction_review", run()[1])
         for state in ("failed", "skipped"):
@@ -191,6 +205,60 @@ class Pipeline(unittest.TestCase):
             self.assertIn("incomplete_group", run()[1])
         groups.pop()
         self.assertIn("missing_group", run()[1])
+
+    def test_conflicting_behavior_requires_reconciliation(self):
+        plan = self.plan()
+        report = self.report(plan)
+        report["findings"].append(dict(finding(), behavior="raises TypeError"))
+        result = self.validate(plan, report)
+        self.assertIn("unresolved_conflict", [p["code"] for p in result["problems"]])
+        report["reconciliations"] = {"finding:bug": "different input values"}
+        self.assertTrue(self.validate(plan, report)["ok"])
+
+    def test_empty_plan_rejects_tickets(self):
+        self.records = []
+        plan = self.plan()
+        report = dict(plan_id=plan["plan_id"], summary=dict(total_files=0, reviewed_files=0,
+                      skipped_files=0, coverage_rate=1))
+        self.assertTrue(self.validate(plan, report)["ok"])
+        report["tickets"] = [dict(ticket="#2", conclusion="met", evidence="reviewed")]
+        result = self.validate(plan, report)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["problems"][0]["code"], "unexpected_tickets")
+
+    def test_clean_report_bound_to_source_and_revision(self):
+        plan = self.plan()
+        report = self.report(plan)
+        report["findings"] = []
+        self.assertTrue(self.validate(plan, report)["complete"])
+        self.assertFalse(self.validate(dict(plan, base="b"*40), report)["ok"])
+        (self.repo / "app.py").write_text("changed", encoding="utf-8")
+        newer = self.plan()
+        self.assertEqual(self.validate(newer, report)["problems"][0]["code"], "plan_mismatch")
+        report.pop("plan_id")
+        self.assertFalse(self.validate(newer, report)["ok"])
+
+    def test_concurrent_history_has_one_successor(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        previous = self.root / "previous.json"
+        previous.write_text("{}", encoding="utf-8")
+        barrier = Barrier(2)
+        def advance(key):
+            result = {"history": {"previous_digest": evidence.digest({}), "items": {key: {}}}}
+            barrier.wait(timeout=10)
+            try:
+                coverage.save_successor(previous, result)
+                return result
+            except ValueError as error:
+                self.assertIn("already advanced", str(error))
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winners = [r for r in pool.map(advance, ("one", "two")) if r]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(json.loads(Path(winners[0]["history_file"]).read_bytes()), winners[0])
+        self.assertEqual(previous.read_bytes(), b"{}")
+        self.assertEqual(len(list(self.root.glob("review-*.json"))), 1)
 
     def test_graph_and_reuse(self):
         graph = self.root / "graph.json"
@@ -240,6 +308,14 @@ class Pipeline(unittest.TestCase):
                 self.assertEqual(coverage.main(command), 0, result.getvalue())
             if not extra:
                 previous.write_text(result.getvalue(), encoding="utf-8")
+            else:
+                successor = Path(json.loads(result.getvalue())["history_file"])
+                saved = successor.read_bytes()
+                self.assertEqual(json.loads(saved), json.loads(result.getvalue()))
+                with redirect_stdout(io.StringIO()) as retry:
+                    self.assertEqual(coverage.main(command), 2)
+                self.assertIn("already advanced", retry.getvalue())
+                self.assertEqual(successor.read_bytes(), saved)
             for text in (json.dumps(plan), result.getvalue(), output.getvalue(), errors.getvalue()):
                 self.assertNotIn("PROTECTED_VALUE", text)
         (self.repo / "app.py").write_text("changed", encoding="utf-8")

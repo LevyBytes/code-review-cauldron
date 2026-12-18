@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -101,6 +103,12 @@ def check(plan: dict, report: dict) -> tuple[list[dict], dict]:
 
 
 def validate(plan, report, repo, previous):
+    for record in (plan, report):
+        version = record.get("schema_version", 1)
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError("schema_version must be the integer 1 or 2")
+    if report.get("schema_version", plan.get("schema_version", 1)) != plan.get("schema_version", 1):
+        raise ValueError("report and plan schema versions differ")
     if plan.get("schema_version", 1) == 1 and "risk_inventory" not in plan:
         problems, expected = check(plan, report)
         return {"ok": not problems, "expected_summary": expected, "problems": problems}
@@ -112,6 +120,10 @@ def validate(plan, report, repo, previous):
     def add(code, detail):
         problems.append({"code": code, "detail": detail})
 
+    expected_id = evidence.digest({k: v for k, v in plan.items() if k != "plan_id"})
+    if plan.get("plan_id") != expected_id or report.get("plan_id") != expected_id:
+        add("plan_mismatch", "regenerate the plan and review its current contents before submitting")
+        return {"ok": False, "complete": False, "problems": problems}
     merged = review_merge.combine(plan, report, add)
     issues, expected = check(plan, merged)
     problems.extend(issues)
@@ -134,9 +146,13 @@ def validate(plan, report, repo, previous):
         problems.extend(issue for issue in duplicates if issue not in problems)
     results = evidence.verify(plan, {"files": merged["files"], "findings": observations},
                               Path(repo).resolve(), review_plan.git, protected, add)
-    complete = not problems and not expected["skipped_files"] and not plan["skipped_patterns"] and all(
+    verified = all(r["syntax"] == "valid" for r in results) and all(
+        f.get("fix_status") != "unverified" for f in observations)
+    complete = verified and not problems and not expected["skipped_files"] and not plan["skipped_patterns"] and all(
         d["state"] != "unverified" for d in merged.get("dispositions", []))
     state = review_history.reconcile(plan, merged, previous, complete, add)
+    state["plan_id"] = expected_id
+    state["previous_digest"] = plan["previous_digest"]
     state["complete"] = complete and all(i["state"] != "unverified" for i in state["items"].values())
     result = {"ok": not problems, "complete": state["complete"] and not problems, "expected_summary": expected,
               "problems": problems, "replacements": results, "conflicts": merged["conflicts"]}
@@ -150,6 +166,23 @@ def load(path: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{path} does not hold a JSON object")
     return data
+
+
+def save_successor(previous, result):
+    """Publish one complete successor per predecessor in the history directory."""
+    directory = Path(previous).resolve(strict=True).parent
+    parent = result["history"]["previous_digest"]
+    destination = directory / f"review-{parent}.json"
+    result["history_file"] = str(destination)
+    with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8",
+                                     newline="\n", delete_on_close=False) as stream:
+        json.dump(result, stream, indent=1)
+        stream.write("\n")
+        stream.close()
+        try:
+            os.link(stream.name, destination)
+        except FileExistsError:
+            raise ValueError(f"History already advanced. Replan with --previous {destination}") from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -168,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("keep review records outside the reviewed folder")
         plan, report = load(options.plan), load(options.report)
         result = validate(plan, report, options.repo, review_plan.load_history(options.previous))
+        if options.previous and result["ok"] and "history" in result:
+            save_successor(options.previous, result)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
