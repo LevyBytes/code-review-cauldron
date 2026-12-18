@@ -239,6 +239,17 @@ class Pipeline(unittest.TestCase):
         report["files"] = [dict(path="app.py", status="M", state="reviewed")]
         self.assertIn("mixed_submissions", [p["code"] for p in self.validate(plan, report)["problems"]])
 
+    def test_snapshot_reviewed_file_needs_verified_source(self):
+        plan = dict(snapshot="b"*40, files=[dict(path="app.py", status="modified", sha256="x"),
+                                          dict(path="gone.py", status="modified")])
+        report = dict(files=[dict(path="app.py", state="reviewed"), dict(path="gone.py", state="skipped")])
+        errors = []
+        evidence.verify(plan, report, self.repo, None, lambda path: False, lambda *a: errors.append(a))
+        self.assertEqual(errors, [])
+        report["files"][1]["state"] = "reviewed"
+        evidence.verify(plan, report, self.repo, None, lambda path: False, lambda *a: errors.append(a))
+        self.assertEqual(errors, [("stale_or_unavailable", "gone.py")])
+
     def test_clean_report_bound_to_source_and_revision(self):
         plan = self.plan()
         report = self.report(plan)
