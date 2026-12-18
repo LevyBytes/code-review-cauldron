@@ -48,17 +48,23 @@ def verified_local_file(target):
         yield handle, opened
 
 
-def index_listing(repo, git):
-    return git(repo, "ls-files", "-t", "-z", "--cached", "--stage")
+def index_listing(repo, git, *, workspace=False):
+    extra = ("--others", "--exclude-standard") if workspace else ()
+    return git(repo, "ls-files", "-t", "-z", "--cached", "--stage", *extra)
 
 
 def index_entries(repo, git, metadata=None):
     """Return the skip flag and stage-zero mode, retaining literal Git names."""
     entries = {}
-    listing = index_listing(repo, git)
+    listing = index_listing(repo, git, workspace=metadata is not None)
     if metadata is not None:
         metadata["index_digest"] = digest(listing)
+        metadata["untracked"] = []
     for entry in listing.split(b"\0"):
+        if metadata is not None and entry.startswith(b"? "):
+            metadata["untracked"].append({"path": entry[2:].decode("utf-8", "surrogateescape"),
+                                          "status": "untracked"})
+            continue
         if entry:
             header, raw_path = entry.split(b"\t", 1)
             tag, mode, _, stage = header.decode("ascii").split()

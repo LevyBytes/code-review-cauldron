@@ -305,8 +305,10 @@ def workspace_changes(repo, base, config, options, metadata=None):
                     record.update(old_mode=mode, new_mode=current_mode)
                 # Bound the read even if the file grows after fstat.
                 data = None if info.st_size > evidence.LIMIT else handle.read(evidence.LIMIT + 1)
+                record["status"] = "added" if not mode else "modified" if mode.startswith("100") else "type-changed"
                 if data is None or len(data) > evidence.LIMIT:
-                    record["status"] = "added" if not mode else "modified" if "old_mode" in record else "tracked"
+                    if record["status"] == "modified" and "old_mode" not in record:
+                        record["status"] = "tracked"
                     record["reason"] = f"exceeds {evidence.LIMIT} bytes; content not compared"
                     records.append(record)
                     continue
@@ -315,17 +317,17 @@ def workspace_changes(repo, base, config, options, metadata=None):
                 blob.update(data)
                 if mode and blob.hexdigest() == oid and "old_mode" not in record:
                     continue
-                record["status"] = "added" if not mode else "modified" if mode.startswith("100") else "type-changed"
                 record["_observed"] = evidence.digest(data)
                 records.append(record)
         except (FileNotFoundError, NotADirectoryError):
-            if tag == "S" or owner_excluded or path in original:
-                missing = {"path": path, "status": "tracked" if tag == "S" or path not in original else "deleted"}
-                if owner_excluded:
-                    missing["reason"] = "excluded by --exclude"
-                elif tag == "S":
-                    missing["reason"] = "skip-worktree; absent locally"
-                records.append(missing)
+            missing = {"path": path, "status": "deleted"}
+            if tag == "S":
+                missing.update(status="tracked", reason="skip-worktree; absent locally")
+            elif path not in original:
+                missing.update(status="added", index_mode=index_mode, reason="index addition absent from worktree")
+            if owner_excluded:
+                missing["reason"] = "excluded by --exclude"
+            records.append(missing)
         except (OSError, ValueError, RuntimeError):
             records.append({"path": path, "status": "tracked", "reason": "unsafe local target; do not follow or open"})
     return records
@@ -357,8 +359,7 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
             base = empty_tree(repo)
         meta["base"] = base
         tracked = workspace_changes(repo, base, config, options, meta)
-        untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
-        return meta, tracked + untracked
+        return meta, tracked + meta.pop("untracked")
     if options.mode == "range":
         target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
         merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()
@@ -492,8 +493,8 @@ def build_plan(repo: Path, options) -> dict:
     previous = load_history(options.previous)
     plan["previous_digest"] = evidence.digest(previous)
     plan["reuse"] = history.reuse(plan, previous)
-    if "index_digest" in meta and evidence.digest(evidence.index_listing(repo, git)) != meta["index_digest"]:
-        raise GitError("Git index changed during planning; rerun with a stable index")
+    if "index_digest" in meta and evidence.digest(evidence.index_listing(repo, git, workspace=True)) != meta["index_digest"]:
+        raise GitError("Git index changed or untracked paths changed during planning; rerun with a stable workspace")
     return plan
 
 
