@@ -35,7 +35,9 @@ EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
 READ_ONLY_GIT = {"rev-parse", "ls-files", "diff", "merge-base", "show"}
 PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
 # Only the review handoff takes literal paths. Inventory needs Git exclusion pathspecs.
-REVIEW_PATCH = ["--literal-pathspecs", *PATCH]
+# A literal new-side file can also match an old directory. With renames off,
+# all descendants of that old directory are deletions, never part of this patch.
+REVIEW_PATCH = ["--literal-pathspecs", *PATCH, "--diff-filter=d"]
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "type-changed",
           "U": "unmerged", "X": "unknown"}
 PROBE = "\x00probe"
@@ -242,6 +244,16 @@ def empty_tree(repo):
     return git(repo, "hash-object", "-t", "tree", "--stdin").decode().strip()
 
 
+def unsafe_tracked_target(target):
+    try:
+        target.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # Let Git report deletions, including directory-to-file swaps.
+    except OSError:
+        return True
+    return not evidence.safe_local_target(target)
+
+
 def workspace_exclusions(repo, config, options):
     tracked = git(repo, "ls-files", "-z", "--cached")
     keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
@@ -252,15 +264,19 @@ def workspace_exclusions(repo, config, options):
         if drivers.intersection(attrs[2::3]):
             raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
     # Even a name-only worktree diff may compare bytes when stat data changed.
-    pathspecs, owner_excluded = [], []
+    pathspecs, excluded_records = [], []
     for path in dict.fromkeys(item["path"] for item in parse_paths(tracked, "tracked")):
         if not protected_path(path, config["exclusions"]):
-            if not any_match(options.exclude, path):
+            if any_match(options.exclude, path):
+                reason = "excluded by --exclude"
+            elif unsafe_tracked_target(repo / path):
+                reason = "unsafe local target; do not follow or open"
+            else:
                 continue
             # Comparing the worktree would read content. Do not claim a change.
-            owner_excluded.append({"path": path, "status": "tracked"})
+            excluded_records.append({"path": path, "status": "tracked", "reason": reason})
         pathspecs.append(":(exclude,literal)" + path)
-    return pathspecs, owner_excluded
+    return pathspecs, excluded_records
 
 
 def inside_checkout(repo):
@@ -286,11 +302,11 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
             base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
         except GitError:
             base = empty_tree(repo)
-        excluded, owner_excluded = workspace_exclusions(repo, config, options)
+        excluded, excluded_records = workspace_exclusions(repo, config, options)
         meta.update({"base": base, "diff_args": [*REVIEW_PATCH, base, "--"]})
         tracked = parse_name_status(git(repo, *PATCH, "--name-status", "-z", base, "--", *excluded))
         untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
-        return meta, tracked + owner_excluded + untracked
+        return meta, tracked + excluded_records + untracked
     if options.mode == "range":
         target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
         merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()
@@ -362,8 +378,8 @@ def build_plan(repo: Path, options) -> dict:
             admitted.append(record)
     inventory = risk.inventory(admitted)
     for row, record in zip(inventory, admitted):
-        if any_match(options.exclude, record["path"]):
-            row["reason"] = "excluded by --exclude"
+        if "reason" in record or any_match(options.exclude, record["path"]):
+            row["reason"] = record.get("reason", "excluded by --exclude")
             excluded.append({**record, "reason": row["reason"]})
             continue
         verdict, value = classify(record["path"], record["status"], config, options)

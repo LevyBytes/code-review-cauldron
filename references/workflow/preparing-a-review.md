@@ -56,13 +56,13 @@ The planner drops these files and records why; [the exclusion list](../../assets
 - Files of a type the cauldron has no review use for, such as images and archives.
 - Deleted files retain the status `deleted` even if another exclusion reason takes precedence. [The delegation steps](../open-code-review-guidance/delegation-review-and-report.md) say when a deleted file's old side still serves as context.
 
-Extra patterns from the owner go in `--exclude`, one glob per use. Workspace inventory lists matching tracked paths with status `tracked` even when unchanged because their contents are never compared. Protected paths stay out of that inventory.
+Extra patterns from the owner go in `--exclude`, one glob per use. Workspace inventory lists matching tracked paths and unsafe tracked targets with status `tracked` and an exclusion reason. Their contents are never compared. Missing tracked paths remain eligible for deletion reporting. Protected paths stay out of that inventory.
 
 Never follow or manually open an unsafe local target, including a symlink or hard link. Only review admitted files. If a path or its target changes after planning, stop and replan before reading it. An unavailable content scan never overrides an exclusion.
 
 ## Read the diffs
 
-For review and PR descriptions, use the plan's `diff_args` in place of the example commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Set `GIT_NO_LAZY_FETCH=1`, disable the file system monitor and pass the arguments to Git in order, including `--literal-pathspecs` before `diff`. Append one admitted path as a single argument after `--`. Commit mode compares the first parent with the commit, including merges. Only a root commit uses the empty tree. If the parent is unavailable, report the missing comparison. Read only admitted untracked files separately.
+For review and PR descriptions, use the plan's `diff_args` in place of the example commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Set `GIT_NO_LAZY_FETCH=1`, disable the file system monitor and pass the arguments to Git in order, including `--literal-pathspecs` before `diff`. Append one admitted path as a single argument after `--`. Keep `--no-renames` and `--diff-filter=d` together so a file replacing a directory cannot include its deleted descendants in the patch. Deletions remain in the inventory. Commit mode compares the first parent with the commit, including merges. Only a root commit uses the empty tree. If the parent is unavailable, report the missing comparison. Read only admitted untracked files separately.
 
 PR-Agent's [reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) state the rule for what the review reads:
 

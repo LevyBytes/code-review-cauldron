@@ -180,6 +180,45 @@ class PlanningBoundaries(unittest.TestCase):
             self.assertEqual([r["path"] for r in plan["risk_inventory"]], ["a.py", "b.py"])
             self.assertEqual(plan["risk_inventory"][0]["reason"], "excluded by --exclude")
 
+    def test_workspace_excludes_tracked_hardlink_before_diff_but_keeps_deletion(self):
+        secret = self.repo / ".env"
+        secret.write_bytes(b"sentinel")
+        (self.repo / "alias.py").hardlink_to(secret)
+        (self.repo / "safe.py").write_bytes(b"pass\n")
+        def inventory(repo, command, *args):
+            if command == "rev-parse":
+                return b"\n" if args == ("--show-prefix",) else b"a"*40
+            if command == "ls-files":
+                return b"alias.py\0gone.py\0safe.py\0" if "--cached" in args else b""
+            if command == "config":
+                return b""
+            self.assertEqual(command, "diff")
+            self.assertEqual(args[args.index("--")+1:], (":(exclude,literal)alias.py",))
+            return b"D\0gone.py\0A\0safe.py\0"
+        with patch.object(review_plan, "git", side_effect=inventory), \
+                patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
+            plan = review_plan.build_plan(self.repo, self.options)
+        self.assertEqual([c.args[2] for c in read.call_args_list], ["safe.py"])
+        self.assertEqual(plan["groups"], [["safe.py"]])
+        excluded = {f["path"]: f for f in plan["excluded"]}
+        self.assertEqual(excluded["gone.py"]["status"], "deleted")
+        self.assertIn("unsafe local target", excluded["alias.py"]["reason"])
+        self.assertEqual(plan["risk_inventory"][0]["reason"], excluded["alias.py"]["reason"])
+        self.assertNotIn("sentinel", json.dumps(plan))
+
+    def test_directory_replacement_keeps_deletion_out_of_file_patch(self):
+        for mode in ("commit", "range"):
+            self.options.mode, self.options.commit, self.options.from_ref = mode, "HEAD", "main"
+            with patch.object(review_plan, "git", side_effect=[
+                    b"\n", b"b"*40, b"a"*40, b"A\0x.py\0D\0x.py/.env\0", b"pass\n"]) as git:
+                plan = review_plan.build_plan(self.repo, self.options)
+            self.assertEqual(plan["groups"], [["x.py"]])
+            self.assertEqual(plan["excluded"][0]["path"], "x.py/.env")
+            self.assertNotIn("--diff-filter=d", git.call_args_list[3].args)
+            self.assertIn("--diff-filter=d", plan["diff_args"])
+            self.assertIn("--no-renames", plan["diff_args"])
+            self.assertEqual(git.call_args.args[-1], "b"*40 + ":x.py")
+
     def test_range_handoff_uses_literal_paths(self):
         self.options.mode, self.options.from_ref = "range", "main"
         with patch.object(review_plan, "git", side_effect=[b"\n", b"tip", b"base", b"M\0[a].py\0"]):
