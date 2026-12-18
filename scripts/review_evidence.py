@@ -161,7 +161,11 @@ def verify(plan, report, repo, git, protected, add):
     files = {item["path"]: item for item in plan["files"]}
     sources, results = {}, []
     reviewed = {f["path"] for f in report["files"] if f.get("state") == "reviewed"}
-    if not plan.get("snapshot"):
+    if plan.get("snapshot"):
+        for path in sorted(reviewed & files.keys()):
+            if "sha256" not in files[path]:
+                add("stale_or_unavailable", path)
+    else:
         indexed = {}
         if any("index_mode" in files[p] for p in reviewed & files.keys()):
             try:

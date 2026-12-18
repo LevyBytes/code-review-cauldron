@@ -4,9 +4,12 @@ Keep the machine-readable record in a `report.json`, check it against the plan, 
 
 ## The report record
 
+Generate a fresh plan. Copy its `plan_id` into the report when starting the review. It identifies the full plan including the source snapshot, settings and prior history. A mismatch requires a fresh review. Never relabel an old report to make it pass.
+
 ```json
 {
   "schema_version": 2,
+  "plan_id": "<copy from plan.json>",
   "files": [
     {"path": "src/app.py", "status": "modified", "state": "reviewed"},
     {"path": "src/big.sql", "status": "added", "state": "skipped", "reason": "diff over 20 MB would not load"}
@@ -36,9 +39,11 @@ With `improved_code`, give `fix_status` (supported, ineffective or unverified) a
 
 ## Combine groups and preserve history
 
+Anchor each finding on a file marked reviewed by its own group. Record dependencies across groups in `interactions`. Reconcile differences in observed behavior even when other finding fields agree. When the plan has no groups, give ticket results at the top level; they are checked like grouped tickets.
+
 For multiple groups replace top level files, findings and tickets with `groups`. Supply each group's one based `group` number, `state` (reviewed, skipped or failed), `files`, `findings` and optional `tickets`. Keep the global summary, dispositions and a top level `interactions` account of producer and consumer behavior across groups. Missing, failed or skipped groups need follow up before acceptance.
 
-For each ticket provide `ticket`, `conclusion` and `evidence`. Supply top level `project` such as `org/repo` to match shorthand with GitHub URLs. Findings sharing an ID retain all observations and the strongest severity. Resolve conflicting observations in `reconciliations` with a written explanation keyed by `finding:ID` or `ticket:org/repo#12`. Separate unrelated failures before merging.
+For each ticket provide `ticket`, `conclusion` and `evidence`. Supply top level `project` such as `org/repo` to match shorthand with GitHub URLs. Findings sharing an ID retain all observations and the strongest severity. Resolve conflicting observations in `reconciliations` with a written explanation keyed by `finding:ID` or `ticket:org/repo#12`. Ticket keys are lowercase, and GitHub links reduce to the same `org/repo#12` form. Separate unrelated failures before merging.
 
 For every inventory signal supply exactly one `dispositions` entry using its current ID, evidence and a state of confirmed, harmless or unverified. Retain all signals in the human report. Keep skipped files distinct from exclusions.
 
@@ -52,7 +57,11 @@ Reuse prior IDs when lines move. Supply `decisions` keyed by absent prior ID, ea
 python "<skill>/scripts/review_coverage.py" --repo "<repository>" --plan "<work folder>/plan.json" --report "<work folder>/report.json"
 ```
 
-Pass the same `--previous FILE` used for planning. Save successful JSON output as a new UTF-8 file outside the repository for the next review. Keep earlier records intact. Exit 0 indicates an accepted record. Inspect `complete` separately for skipped files, skipped patterns or unresolved verification. Use the merged report, history and replacement checks for the human report. Older version 1 plans get structural checks only.
+For the first review, save the accepted JSON output in a private history folder outside the repository. Keep one folder per history and all earlier files intact. For subsequent reviews pass the same `--previous FILE` to the planner and checker. The checker publishes one successor beside that file using a hard link. Use the returned `history_file` for the next review. This requires a writable filesystem supporting hard links. The successor is always named `review-<previous_digest>.json`, with the plan's `previous_digest`, in the same folder. If a run is interrupted, look for that file before retrying; the checker refuses to validate once it exists. Where hard links are unavailable, `--check-only` checks and reconciles against `--previous` without publishing, and the accepted result can be saved to a new history folder. The successor safeguard does not cover `--check-only`: two such runs against one predecessor both pass and would start divergent histories. Run check-only reviews one at a time, and plan each next review from the latest accepted result.
+
+If another review advanced the history, keep your report, replan from the indicated successor and reconcile both sets of findings and decisions. Do not continue from copies in separate folders. They have independent histories.
+
+Exit 0 means the record was accepted. Inspect `complete` separately for skipped files, skipped patterns or unverified evidence, including unverified fixes and unavailable syntax checks. Use the merged report, history and replacement checks for the human report. Older version 1 plans get structural checks only.
 
 ## The Markdown report
 
