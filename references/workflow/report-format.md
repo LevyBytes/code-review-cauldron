@@ -39,7 +39,7 @@ With `improved_code`, give `fix_status` (supported, ineffective or unverified) a
 
 ## Combine groups and preserve history
 
-Anchor each finding on a file marked reviewed by its own group. Record dependencies across groups in `interactions`. Reconcile differences in observed behavior even when other finding fields agree. An empty plan cannot accept tickets.
+Anchor each finding on a file marked reviewed by its own group. Record dependencies across groups in `interactions`. Reconcile differences in observed behavior even when other finding fields agree. When the plan has no groups, give ticket results at the top level; they are checked like grouped tickets.
 
 For multiple groups replace top level files, findings and tickets with `groups`. Supply each group's one based `group` number, `state` (reviewed, skipped or failed), `files`, `findings` and optional `tickets`. Keep the global summary, dispositions and a top level `interactions` account of producer and consumer behavior across groups. Missing, failed or skipped groups need follow up before acceptance.
 
@@ -57,7 +57,7 @@ Reuse prior IDs when lines move. Supply `decisions` keyed by absent prior ID, ea
 python "<skill>/scripts/review_coverage.py" --repo "<repository>" --plan "<work folder>/plan.json" --report "<work folder>/report.json"
 ```
 
-For the first review, save the accepted JSON output in a private history folder outside the repository. Keep one folder per history and all earlier files intact. For subsequent reviews pass the same `--previous FILE` to the planner and checker. The checker publishes one successor beside that file using a hard link. Use the returned `history_file` for the next review. This requires a writable filesystem supporting hard links.
+For the first review, save the accepted JSON output in a private history folder outside the repository. Keep one folder per history and all earlier files intact. For subsequent reviews pass the same `--previous FILE` to the planner and checker. The checker publishes one successor beside that file using a hard link. Use the returned `history_file` for the next review. This requires a writable filesystem supporting hard links. The successor is always named `review-<previous_digest>.json`, with the plan's `previous_digest`, in the same folder. If a run is interrupted, look for that file before retrying; the checker refuses to validate once it exists. Where hard links are unavailable, `--check-only` checks and reconciles against `--previous` without publishing, and the accepted result can be saved to a new history folder.
 
 If another review advanced the history, keep your report, replan from the indicated successor and reconcile both sets of findings and decisions. Do not continue from copies in separate folders. They have independent histories.
 

@@ -26,11 +26,19 @@ def combine(plan, report, add):
                    "findings": report.get("findings", []), "tickets": report.get("tickets", [])}] if expected else []
         if not expected and (report.get("files") or report.get("findings")):
             add("unexpected_files", "empty plan")
-        if not expected and report.get("tickets"):
-            add("unexpected_tickets", "tickets require a planned review group")
     elif any(report.get(field) for field in ("files", "findings", "tickets")):
         add("mixed_submissions", "place all files, findings and tickets in groups")
     seen, files, findings, tickets = set(), [], defaultdict(list), defaultdict(list)
+
+    def take_tickets(items, index):
+        for item in items:
+            key = ticket_key(item["ticket"], report.get("project", ""))
+            if not present(item.get("evidence")) or not present(item.get("conclusion")):
+                add("missing_ticket_evidence", key)
+            tickets[key].append(dict(item, group=index))
+
+    if not expected and groups == []:
+        take_tickets(report.get("tickets", []), None)
     for group in groups:
         index = group["group"]
         if type(index) is not int or index not in expected or index in seen:
@@ -51,11 +59,7 @@ def combine(plan, report, add):
                 add("invalid_group_finding", str(index))
                 continue
             findings[key].append(dict(item, group=index))
-        for item in group.get("tickets", []):
-            key = ticket_key(item["ticket"], report.get("project", ""))
-            if not present(item.get("evidence")) or not present(item.get("conclusion")):
-                add("missing_ticket_evidence", key)
-            tickets[key].append(dict(item, group=index))
+        take_tickets(group.get("tickets", []), index)
     for index in sorted(set(expected) - seen):
         add("missing_group", str(index))
     if len(expected) > 1 and not present(report.get("interactions")):

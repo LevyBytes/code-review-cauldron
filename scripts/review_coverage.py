@@ -168,11 +168,14 @@ def load(path: str) -> dict:
     return data
 
 
+def successor_path(previous, parent):
+    return Path(previous).resolve(strict=True).parent / f"review-{parent}.json"
+
+
 def save_successor(previous, result):
     """Publish one complete successor per predecessor in the history directory."""
-    directory = Path(previous).resolve(strict=True).parent
-    parent = result["history"]["previous_digest"]
-    destination = directory / f"review-{parent}.json"
+    destination = successor_path(previous, result["history"]["previous_digest"])
+    directory = destination.parent
     result["history_file"] = str(destination)
     with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8",
                                      newline="\n", delete_on_close=False) as stream:
@@ -191,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", required=True, help="report.json written during the review")
     parser.add_argument("--repo", help="original repository, required for version 2")
     parser.add_argument("--previous", help="same coverage result supplied to the planner")
+    parser.add_argument("--check-only", action="store_true",
+                        help="check and reconcile against --previous without publishing a successor")
     try:
         options = parser.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit as error:
@@ -200,8 +205,13 @@ def main(argv: list[str] | None = None) -> int:
                                 for path in (options.plan, options.report, options.previous) if path):
             raise ValueError("keep review records outside the reviewed folder")
         plan, report = load(options.plan), load(options.report)
-        result = validate(plan, report, options.repo, review_plan.load_history(options.previous))
-        if options.previous and result["ok"] and "history" in result:
+        previous = review_plan.load_history(options.previous)
+        if options.previous and not options.check_only:
+            existing = successor_path(options.previous, evidence.digest(previous))
+            if existing.exists():
+                raise ValueError(f"History already advanced. Replan with --previous {existing}")
+        result = validate(plan, report, options.repo, previous)
+        if options.previous and not options.check_only and result["ok"] and "history" in result:
             save_successor(options.previous, result)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))

@@ -215,16 +215,22 @@ class Pipeline(unittest.TestCase):
         report["reconciliations"] = {"finding:bug": "different input values"}
         self.assertTrue(self.validate(plan, report)["ok"])
 
-    def test_empty_plan_rejects_tickets(self):
+    def test_empty_plan_checks_top_level_tickets(self):
         self.records = []
         plan = self.plan()
-        report = dict(plan_id=plan["plan_id"], summary=dict(total_files=0, reviewed_files=0,
+        report = dict(plan_id=plan["plan_id"], project="a/b", summary=dict(total_files=0, reviewed_files=0,
                       skipped_files=0, coverage_rate=1))
         self.assertTrue(self.validate(plan, report)["ok"])
         report["tickets"] = [dict(ticket="#2", conclusion="met", evidence="reviewed")]
         result = self.validate(plan, report)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["problems"][0]["code"], "unexpected_tickets")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["report"]["tickets"]["a/b#2"][0]["group"], None)
+        report["tickets"][0]["evidence"] = ""
+        result = self.validate(plan, report)
+        self.assertEqual(result["problems"][0]["code"], "missing_ticket_evidence")
+        report["tickets"] = [dict(ticket="#2", conclusion="met", evidence="a"),
+                             dict(ticket="https://github.com/a/b/issues/2", conclusion="unmet", evidence="b")]
+        self.assertIn("unresolved_conflict", [p["code"] for p in self.validate(plan, report)["problems"]])
 
     def test_clean_report_bound_to_source_and_revision(self):
         plan = self.plan()
@@ -303,6 +309,12 @@ class Pipeline(unittest.TestCase):
             report["findings"] = []
             reportfile.write_text(json.dumps(report), encoding="utf-8")
             command = args + ["--plan", str(planfile), "--report", str(reportfile)] + extra
+            if extra:
+                with redirect_stdout(io.StringIO()) as checked:
+                    self.assertEqual(coverage.main(command + ["--check-only"]), 0)
+                self.assertIn("history", json.loads(checked.getvalue()))
+                self.assertNotIn("history_file", json.loads(checked.getvalue()))
+                self.assertEqual(list(self.root.glob("review-*.json")), [])
             result = io.StringIO()
             with redirect_stdout(result), redirect_stderr(errors):
                 self.assertEqual(coverage.main(command), 0, result.getvalue())
@@ -321,7 +333,11 @@ class Pipeline(unittest.TestCase):
         (self.repo / "app.py").write_text("changed", encoding="utf-8")
         with redirect_stdout(output):
             self.assertEqual(coverage.main(command[:-2]), 2)
-            self.assertEqual(coverage.main(command), 1)
+            self.assertEqual(coverage.main(command + ["--check-only"]), 1)
+        with redirect_stdout(io.StringIO()) as stale:
+            self.assertEqual(coverage.main(command), 2)
+        self.assertIn(str(successor), json.loads(stale.getvalue())["error"])
+        self.assertEqual(successor.read_bytes(), saved)
 
     def test_pinned_range_and_commit(self):
         def git(repo, command, *args):
