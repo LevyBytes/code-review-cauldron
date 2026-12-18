@@ -173,7 +173,7 @@ def classify(path: str, status: str, config: dict, options) -> tuple[str, object
 def git(repo: Path, *args: str, stdin=b"") -> bytes:
     if args[0] not in READ_ONLY_GIT and args not in {
         ("hash-object", "-t", "tree", "--stdin"), ("config", "--null", "--name-only", "--list"),
-        ("check-attr", "-z", "--stdin", "filter")
+        ("check-attr", "-z", "--stdin", "filter"), ("config", "--bool", "--get", "core.filemode")
     } and args[:2] != ("cat-file", "commit"):
         raise ValueError(f"refusing a Git command that is not on the read-only list: {args[0]}")
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C",
@@ -245,11 +245,15 @@ def empty_tree(repo):
 
 
 def workspace_changes(repo, base, config, options):
-    tracked = git(repo, "ls-files", "-z", "--cached")
+    entries = git(repo, "ls-files", "-t", "-z", "--cached").split(b"\0")
+    indexed = {entry[2:].decode("utf-8", "surrogateescape"): entry[:1] for entry in entries if entry}
     keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
+    filemode = (b"core.filemode" not in keys or
+                git(repo, "config", "--bool", "--get", "core.filemode").strip() == b"true")
     drivers = {key[7:key.rindex(b".")] for key in keys
                if key.startswith(b"filter.") and key.endswith((b".clean", b".process"))}
     if drivers:
+        tracked = b"".join(entry[2:] + b"\0" for entry in entries if entry)
         attrs = git(repo, "check-attr", "-z", "--stdin", "filter", stdin=tracked).split(b"\0")
         if drivers.intersection(attrs[2::3]):
             raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
@@ -262,8 +266,7 @@ def workspace_changes(repo, base, config, options):
             mode, _, oid = header.decode("ascii").split()
             original[name.decode("utf-8", "surrogateescape")] = (mode, oid)
     records = []
-    indexed = {item["path"] for item in parse_paths(tracked, "tracked")}
-    for path in sorted(indexed | original.keys()):
+    for path in sorted(indexed.keys() | original.keys()):
         if protected_path(path, config["exclusions"]):
             continue
         if any_match(options.exclude, path):
@@ -273,6 +276,13 @@ def workspace_changes(repo, base, config, options):
             records.append({"path": path, "status": "deleted"})
             continue
         try:
+            # During collection read_head is a no-op. Check presence separately
+            # so excluded paths can still report a genuine deletion.
+            (repo / path).lstat()
+            verdict, reason = classify(path, "tracked", config, options)
+            if verdict == "excluded":
+                records.append({"path": path, "status": "tracked", "reason": reason})
+                continue
             with evidence.verified_local_file(repo / path) as (handle, info):
                 if path not in original:
                     records.append({"path": path, "status": "added"})
@@ -282,18 +292,24 @@ def workspace_changes(repo, base, config, options):
                 blob.update(f"blob {info.st_size}\0".encode("ascii"))
                 for chunk in iter(lambda: handle.read(131072), b""):
                     blob.update(chunk)
-                mode_changed = os.name != "nt" and bool(info.st_mode & 0o100) != (mode == "100755")
-                if blob.hexdigest() == oid and not mode_changed and mode.startswith("100"):
+                current_mode = "100755" if info.st_mode & 0o100 else "100644"
+                if not filemode and mode.startswith("100"):
+                    current_mode = mode
+                if blob.hexdigest() == oid and current_mode == mode:
                     continue
                 status = "modified" if mode.startswith("100") else "type-changed"
+                record = {"path": path, "status": status}
+                if current_mode != mode:
+                    record.update(old_mode=mode, new_mode=current_mode)
+                records.append(record)
         except (FileNotFoundError, NotADirectoryError):
-            if path not in original:
+            if indexed[path] == b"S":
+                records.append({"path": path, "status": "tracked", "reason": "skip-worktree; absent locally"})
                 continue
-            status = "deleted"
+            if path in original:
+                records.append({"path": path, "status": "deleted"})
         except (OSError, ValueError, RuntimeError):
             records.append({"path": path, "status": "tracked", "reason": "unsafe local target; do not follow or open"})
-            continue
-        records.append({"path": path, "status": status})
     return records
 
 

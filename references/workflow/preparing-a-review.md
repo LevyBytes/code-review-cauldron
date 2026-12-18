@@ -56,13 +56,13 @@ The planner drops these files and records why; [the exclusion list](../../assets
 - Files of a type the cauldron has no review use for, such as images and archives.
 - Deleted files retain the status `deleted` even if another exclusion reason takes precedence. [The delegation steps](../open-code-review-guidance/delegation-review-and-report.md) say when a deleted file's old side still serves as context.
 
-Extra patterns from the owner go in `--exclude`, one glob per use. Workspace inventory lists matching tracked paths and unsafe tracked targets with status `tracked` and an exclusion reason. Their contents are never compared. Missing tracked paths remain eligible for deletion reporting. Protected paths stay out of that inventory.
-
-Never follow or manually open an unsafe local target, including a symlink or hard link. Only review admitted files. If a path or its target changes after planning, stop and replan before reading it. An unavailable content scan never overrides an exclusion.
+Use `--exclude` once per additional glob. Workspace status `tracked` records an exclusion without comparing contents. Default exclusions, unsafe targets and absent `skip-worktree` paths do not imply changes. Ordinary missing files remain eligible for deletion reporting. Protected paths stay out of the inventory. Never follow symlinks or open hard links manually. Review only admitted files and replan if a target changes. An unavailable scan never overrides an exclusion.
 
 ## Read the diffs
 
 For workspace reviews, the planner compares raw bytes from verified file handles with the base tree. It reads eligible tracked files even when unchanged. Line ending conversions can appear as changes. Workspace plans omit `diff_args`. Use the recorded changed and removed line ranges, the admitted base blob and the verified current file for review and PR descriptions. Never substitute an unrestricted working tree diff. If the content no longer matches the recorded digest, replan.
+
+Report `old_mode` and `new_mode` separately from text changes whenever present, even if both digests match. For example, `100644 → 100755` adds execute permission. Check whether that was intended. With `core.filemode=false`, the planner ignores local executable bit differences and still compares file contents.
 
 For ranges and commits, use the plan's `diff_args` in place of the example commands in [Open Code Review's diff step](../open-code-review-guidance/delegation-diffs.md). Set `GIT_NO_LAZY_FETCH=1`, disable the file system monitor and pass the arguments to Git in order, including `--literal-pathspecs` before `diff`. Append one admitted path as a single argument after `--`. Keep `--no-renames` and `--diff-filter=d` together to omit deleted descendants. Keep `--submodule=short` so the patch shows submodule pointers only. Nested repositories need their own review scope. Commit mode compares the first parent with the commit, including merges. Only a root commit uses the empty tree. If the parent is unavailable, report the missing comparison.
 
