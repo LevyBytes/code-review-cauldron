@@ -307,6 +307,24 @@ class PlanningBoundaries(unittest.TestCase):
                     with self.assertRaisesRegex(review_plan.GitError, "index changed"):
                         review_plan.build_plan(self.repo, self.options)
 
+    def test_omitted_file_mode_rechecked_after_final_listing(self):
+        import hashlib
+        (self.repo / "same.py").write_bytes(b"pass")
+        oid = hashlib.sha1(b"blob 4\0pass", usedforsecurity=False).hexdigest().encode()
+        for old, new in (("100644", "100755"), ("100755", "100644"), ("100644", "100644")):
+            tree = old.encode() + b" blob " + oid + b"\tsame.py\0"
+            listing = index_listing(b"H same.py\0", old.encode())
+            with patch.object(review_plan, "git", side_effect=[
+                    b"\n", b"a"*40, listing, b"core.filemode\0", b"true", tree, listing]), \
+                    patch.object(review_plan.evidence, "executable_mode", side_effect=[old, new]):
+                if old == new:
+                    plan = review_plan.build_plan(self.repo, self.options)
+                    self.assertEqual(plan["files"], [])
+                    self.assertNotIn("_omitted_modes", plan)
+                else:
+                    with self.assertRaisesRegex(review_plan.GitError, "Workspace mode changed"):
+                        review_plan.build_plan(self.repo, self.options)
+
     def test_untracked_mode_is_bound_to_read_and_rechecked(self):
         evidence = review_plan.evidence
         (self.repo / "tool.py").write_bytes(b"pass")
