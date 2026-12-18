@@ -8,7 +8,7 @@ from review_evidence import digest, safe, LIMIT
 MAX_ENTRIES = 100_000
 
 
-def impact(graph, groups, paths, protected, read):
+def impact(graph, groups, paths, protected, read, hashed_paths=()):
     if not graph:
         return {"state": "unavailable"}
     try:
@@ -27,7 +27,8 @@ def impact(graph, groups, paths, protected, read):
         for caller, targets in edges.items():
             for target in targets:
                 reverse[target].add(caller)
-        nodes = set(edges) | set(reverse) | set(sensitive)
+        sensitive = set(sensitive)
+        nodes = set(edges) | set(reverse) | sensitive
         if not nodes or len(nodes) > 10000 or any(not safe(n) or protected(n) for n in nodes):
             raise ValueError
         rows, relevant = {}, set()
@@ -84,7 +85,7 @@ def impact(graph, groups, paths, protected, read):
                 return {"state": "unusable"}
             routes.append(sorted(context))
         hashes = {}
-        for path in sorted(relevant - set(paths)):
+        for path in sorted(relevant - set(hashed_paths)):
             try:
                 content = read(path)
                 if len(content) > LIMIT:

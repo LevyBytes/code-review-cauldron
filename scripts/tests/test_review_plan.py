@@ -130,6 +130,11 @@ class Listing(unittest.TestCase):
         self.assertEqual([len(group) for group in groups], [1, 10, 2])
 
 
+def index_listing(tagged, mode=b"100644"):
+    return b"".join(p[:2] + mode + b" " + b"f"*40 + b" 0\t" + p[2:] + b"\0"
+                    for p in tagged.split(b"\0") if p)
+
+
 class PlanningBoundaries(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -170,7 +175,7 @@ class PlanningBoundaries(unittest.TestCase):
         self.options.exclude = ["a.py", ".env"]
         (self.repo / "b.py").write_bytes(b"pass\n")
         with patch.object(review_plan, "git") as git:
-            git.side_effect = [b"\n", b"a"*40, b"H a.py\0H a.py\0H b.py\0H .env\0", b"",
+            git.side_effect = [b"\n", b"a"*40, index_listing(b"H a.py\0H a.py\0H b.py\0H .env\0"), b"",
                                b"", b""]
             with patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
                 plan = review_plan.build_plan(self.repo, self.options)
@@ -191,7 +196,7 @@ class PlanningBoundaries(unittest.TestCase):
             if command == "rev-parse":
                 return b"\n" if args == ("--show-prefix",) else b"a"*40
             if command == "ls-files":
-                return b"H alias.py\0H gone.py\0H safe.py\0" if "--cached" in args else b""
+                return index_listing(b"H alias.py\0H gone.py\0H safe.py\0") if "--cached" in args else b""
             if command == "config":
                 return b""
             self.assertEqual(command, "ls-tree")
@@ -216,7 +221,7 @@ class PlanningBoundaries(unittest.TestCase):
                         for p in tracked.split(b"\0") if p)
         for include in (False, True):
             self.options.include_tests = include
-            with patch.object(review_plan, "git", side_effect=[tracked, b"", tree]), \
+            with patch.object(review_plan, "git", side_effect=[index_listing(tracked), b"", tree]), \
                     patch.object(review_plan.evidence, "verified_local_file",
                                  wraps=review_plan.evidence.verified_local_file) as opened:
                 rows = review_plan.workspace_changes(self.repo, "HEAD", self.config, self.options)
@@ -231,7 +236,7 @@ class PlanningBoundaries(unittest.TestCase):
         tree = b"".join(b"100644 blob " + b"a"*40 + b"\t" + p[2:] + b"\0"
                         for p in tracked.split(b"\0") if p)
         with patch.object(review_plan, "git") as git:
-            git.side_effect = [b"\n", b"a"*40, tracked, b"", tree, b"", b"original"]
+            git.side_effect = [b"\n", b"a"*40, index_listing(tracked), b"", tree, b"", b"8", b"original"]
             plan = review_plan.build_plan(self.repo, self.options)
         self.assertIn("-t", git.call_args_list[2].args)
         self.assertEqual(plan["groups"], [["present.py"]])
@@ -251,8 +256,8 @@ class PlanningBoundaries(unittest.TestCase):
         tree = old.encode() + b" blob " + oid + b"\ttool.py\0"
         def plan(policy):
             with patch.object(review_plan, "git") as git:
-                git.side_effect = [b"\n", b"a"*40, b"H tool.py\0", b"core.filemode\0",
-                                   policy, tree, b"", b"pass\n"]
+                git.side_effect = [b"\n", b"a"*40, index_listing(b"H tool.py\0", old.encode()), b"core.filemode\0",
+                                   policy, tree, b"", b"5", b"pass\n"]
                 result = review_plan.build_plan(self.repo, self.options)
                 self.assertEqual(git.call_args_list[4].args[1:], ("config", "--bool", "--get", "core.filemode"))
                 return result
@@ -269,6 +274,118 @@ class PlanningBoundaries(unittest.TestCase):
             self.assertTrue(item["changed"])
             self.assertEqual("old_mode" in item, policy == b"true")
 
+    def test_owner_exclusions_preserve_deletions_and_sparse_status(self):
+        self.options.exclude = ["*.py"]
+        (self.repo / "present.py").write_bytes(b"private")
+        listing = index_listing(b"H present.py\0H gone.py\0S sparse.py\0")
+        tree = b"".join(b"100644 blob " + b"a"*40 + b"\t" + name + b".py\0"
+                        for name in (b"present", b"gone", b"sparse", b"staged"))
+        with patch.object(review_plan, "git", side_effect=[listing, b"", tree]), \
+                patch.object(review_plan.evidence, "verified_local_file") as opened:
+            rows = review_plan.workspace_changes(self.repo, "HEAD", self.config, self.options)
+        opened.assert_not_called()
+        self.assertEqual({row["path"]: row["status"] for row in rows},
+                         {"present.py": "tracked", "gone.py": "deleted", "staged.py": "deleted", "sparse.py": "tracked"})
+        self.assertEqual({row["reason"] for row in rows}, {"excluded by --exclude"})
+
+    def test_tree_conflict_paths_keep_spelling_once(self):
+        self.options.mode = "tree"
+        data = b"file.py\0file.py\0file.py\0File.py\0a\\b.py\0"
+        with patch.object(review_plan, "git", side_effect=[b"\n", data]):
+            _, rows = review_plan.collect(self.repo, self.options, self.config)
+        self.assertEqual([r["path"] for r in rows], ["file.py", "File.py", r"a\b.py"])
+
+    def test_staged_mode_and_freshness(self):
+        import hashlib
+        target = self.repo / "tool.py"
+        target.write_bytes(b"pass\n")
+        oid = hashlib.sha1(b"blob 5\0pass\n", usedforsecurity=False).hexdigest().encode()
+        tree = b"100644 blob " + oid + b"\ttool.py\0"
+        staged = index_listing(b"H tool.py\0", b"100755")
+        with patch.object(review_plan, "git", side_effect=[
+                b"\n", b"a"*40, staged, b"core.filemode\0", b"false", tree, b"", b"5", b"pass\n"]):
+            plan = review_plan.build_plan(self.repo, self.options)
+        item = plan["files"][0]
+        self.assertEqual((item["old_mode"], item["index_mode"], item["new_mode"]), ("100644", "100755", "100755"))
+        self.assertEqual(item["changed"], [])
+        self.assertNotIn("worktree_mode", item)
+        report = {"files": [{"path": "tool.py", "state": "reviewed"}]}
+        def problems(listing):
+            errors = []
+            review_plan.evidence.verify(plan, report, self.repo, lambda *args: listing, lambda p: False,
+                                        lambda code, path: errors.append(code))
+            return errors
+        self.assertEqual(problems(staged), [])
+        self.assertEqual(problems(index_listing(b"H tool.py\0")), ["stale_or_unavailable"])
+        item["worktree_mode"] = "100644" if target.stat().st_mode & 0o100 else "100755"
+        self.assertEqual(problems(staged), ["stale_or_unavailable"])
+
+    def test_workspace_stale_collection_evidence(self):
+        target = self.repo / "file.py"
+        target.write_bytes(b"new\n")
+        mode = review_plan.evidence.executable_mode(target.stat())
+        for key, bad in (("_observed", review_plan.evidence.digest(b"old\n")),
+                         ("worktree_mode", "100755" if mode == "100644" else "100644")):
+            record = {"path": "file.py", "status": "added", key: bad}
+            with patch.object(review_plan, "collect", return_value=({"mode": "workspace"}, [record])):
+                plan = review_plan.build_plan(self.repo, self.options)
+            self.assertTrue(plan["files"][0]["stale"])
+            self.assertNotIn("sha256", plan["files"][0])
+            self.assertEqual(plan["risk_inventory"][0]["signals"][0]["kind"], "unavailable")
+
+    def test_graph_hashes_excluded_dependency_and_preserves_raw_digest(self):
+        graph = self.repo / "graph.json"
+        raw = {"dependencies": {"app.py": ["package-lock.json"]}, "sensitive": ["app.py", "app.py"]}
+        graph.write_text(json.dumps(raw), encoding="utf-8")
+        self.options.graph = str(graph)
+        self.options.mode = "tree"
+        work = self.repo / "work"
+        work.mkdir()
+        (work / "app.py").write_bytes(b"pass")
+        lock = work / "package-lock.json"
+        def plan():
+            records = [{"path": p, "status": "existing"} for p in ("app.py", lock.name)]
+            with patch.object(review_plan, "collect", return_value=({"mode": "tree"}, records)):
+                return review_plan.build_plan(work, self.options)
+        lock.write_bytes(b"first")
+        first = plan()
+        self.assertEqual(first["impact"]["graph"], review_plan.evidence.digest(raw))
+        self.assertTrue(first["impact"]["paths"]["app.py"]["sensitive"])
+        self.assertEqual(first["impact"]["dependency_hashes"], {lock.name: review_plan.evidence.digest(b"first")})
+        lock.write_bytes(b"second")
+        self.assertNotEqual(first["fingerprint"], plan()["fingerprint"])
+        lock.unlink()
+        self.assertEqual(plan()["impact"]["state"], "partial")
+
+    def test_git_location_overrides_are_removed(self):
+        overrides = {key: "alternate" for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+        with patch.dict(review_plan.os.environ, overrides), patch.object(review_plan.subprocess, "run",
+                return_value=SimpleNamespace(returncode=0, stdout=b"")) as run:
+            review_plan.git(self.repo, "ls-files")
+            env = run.call_args.kwargs["env"]
+            self.assertFalse(overrides.keys() & env.keys())
+            self.assertEqual(env["GIT_NO_LAZY_FETCH"], "1")
+
+    def test_pinned_blob_limit_before_content(self):
+        for length in (5, review_plan.evidence.LIMIT + 1):
+            with patch.object(review_plan, "git", side_effect=[str(length).encode(), b"pass\n"]) as git:
+                def read():
+                    return review_plan.evidence.read(self.repo, "a"*40, "a.py", git, lambda path: False)
+                if length == 5:
+                    self.assertEqual(read(), b"pass\n")
+                else:
+                    with self.assertRaises(ValueError):
+                        read()
+                    self.assertEqual(git.call_count, 1)
+                self.assertEqual(git.call_args_list[0].args[1:3], ("cat-file", "-s"))
+
+    def test_typescript_signature_extensions(self):
+        for ext in ("ts", "tsx", "mts", "cts", "txt"):
+            row = review_plan.risk.inventory([{"path": "lib." + ext, "status": "modified"}])[0]
+            review_plan.risk.scan(row, [("old", 1, "export function check() {")], [])
+            self.assertEqual([s["kind"] for s in row["signals"]], [] if ext == "txt" else ["signature"])
+
     def test_workspace_compares_verified_handles_only(self):
         import hashlib
         for name in ("same.py", "edit.py", "swap.py"):
@@ -284,10 +401,10 @@ class PlanningBoundaries(unittest.TestCase):
                 path.hardlink_to(alias)
             return original_open(path, flags)
         with patch.object(review_plan.os, "open", side_effect=swap), patch.object(review_plan, "git") as git:
-            git.side_effect = [b"H same.py\0H edit.py\0H swap.py\0", b"", tree]
+            git.side_effect = [index_listing(b"H same.py\0H edit.py\0H swap.py\0"), b"", tree]
             records = review_plan.workspace_changes(self.repo, "HEAD", self.config, self.options)
             self.assertNotIn("diff", [call.args[1] for call in git.call_args_list])
-        self.assertEqual(records[0], {"path": "edit.py", "status": "modified"})
+        self.assertEqual((records[0]["path"], records[0]["status"]), ("edit.py", "modified"))
         self.assertEqual(records[1]["path"], "swap.py")
         self.assertIn("unsafe", records[1]["reason"])
         self.assertEqual(len(records), 2)
@@ -303,7 +420,7 @@ class PlanningBoundaries(unittest.TestCase):
         for mode in ("commit", "range"):
             self.options.mode, self.options.commit, self.options.from_ref = mode, "HEAD", "main"
             with patch.object(review_plan, "git", side_effect=[
-                    b"\n", b"b"*40, b"a"*40, b"A\0x.py\0D\0x.py/.env\0", b"pass\n"]) as git:
+                    b"\n", b"b"*40, b"a"*40, b"A\0x.py\0D\0x.py/.env\0", b"5", b"pass\n"]) as git:
                 plan = review_plan.build_plan(self.repo, self.options)
             self.assertEqual(plan["groups"], [["x.py"]])
             self.assertEqual(plan["excluded"][0]["path"], "x.py/.env")
@@ -340,6 +457,7 @@ class PlanningBoundaries(unittest.TestCase):
     def test_symlink_does_not_reach_manual_fallback(self):
         self.options.mode = "tree"
         records = [{"path": "linked.m", "status": "existing"}]
+        (self.repo / "linked.m").write_bytes(b"#import <Foundation/Foundation.h>\n")
         with patch.object(review_plan, "collect", return_value=({"mode": "tree"}, records)), \
                 patch.object(Path, "is_symlink", return_value=True):
             plan = review_plan.build_plan(self.repo, self.options)
@@ -377,11 +495,11 @@ class PlanningBoundaries(unittest.TestCase):
     def test_workspace_preflight(self):
         with patch.object(review_plan, "git") as git:
             for driver in (b"clean", b"process"):
-                git.side_effect = [b"\n", b"base", b"H x.py\0", b"filter.x."+driver+b"\0", b"x.py\0filter\0x\0"]
+                git.side_effect = [b"\n", b"base", index_listing(b"H x.py\0"), b"filter.x."+driver+b"\0", b"x.py\0filter\0x\0"]
                 with self.assertRaisesRegex(review_plan.GitError, "conversion filter"):
                     review_plan.collect(self.repo, self.options, self.config)
                 self.assertEqual(git.call_args.args[1], "check-attr")
-            git.side_effect = [b"\n", review_plan.GitError(), b"e"*64, b"H .env\0H x.py\0",
+            git.side_effect = [b"\n", review_plan.GitError(), b"e"*64, index_listing(b"H .env\0H x.py\0"),
                                b"filter.other.clean\0", b"x.py\0filter\0unspecified\0", b"", b""]
             meta, records = review_plan.collect(self.repo, self.options, self.config)
             self.assertEqual(meta["base"], "e"*64)

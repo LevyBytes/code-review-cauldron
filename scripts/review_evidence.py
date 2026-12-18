@@ -48,16 +48,41 @@ def verified_local_file(target):
         yield handle, opened
 
 
-def read(repo, ref, path, git, protected):
+def index_entries(repo, git):
+    """Return the skip flag and stage-zero mode, retaining literal Git names."""
+    entries = {}
+    for entry in git(repo, "ls-files", "-t", "-z", "--cached", "--stage").split(b"\0"):
+        if entry:
+            header, raw_path = entry.split(b"\t", 1)
+            tag, mode, _, stage = header.decode("ascii").split()
+            entries[raw_path.decode("utf-8", "surrogateescape")] = (tag, mode if stage == "0" else None)
+    return entries
+
+
+def executable_mode(info):
+    return "100755" if info.st_mode & 0o100 else "100644"
+
+
+class StaleSource(ValueError):
+    """A workspace item changed between collection and evidence capture."""
+
+
+def read(repo, ref, path, git, protected, expected=None):
     if not safe(path) or protected(path):
         raise ValueError("protected or unsafe source")
     if ref:
         if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", ref):
             raise ValueError("expected a resolved revision")
-        return git(repo, "show", "--no-textconv", f"{ref}:{path}")
+        spec = f"{ref}:{path}"
+        if int(git(repo, "cat-file", "-s", spec)) > LIMIT:
+            raise ValueError("oversized blob")
+        return git(repo, "cat-file", "blob", spec)
     target = repo / path
-    with verified_local_file(target) as (handle, _):
-        return handle.read(LIMIT + 1)
+    with verified_local_file(target) as (handle, info):
+        data = handle.read(LIMIT + 1)
+        if expected and "worktree_mode" in expected and expected["worktree_mode"] != executable_mode(info):
+            raise StaleSource("workspace mode changed")
+        return data
 
 
 def lines(data):
@@ -120,9 +145,14 @@ def verify(plan, report, repo, git, protected, add):
     sources, results = {}, []
     reviewed = {f["path"] for f in report["files"] if f.get("state") == "reviewed"}
     if not plan.get("snapshot"):
+        indexed = {}
+        if any("index_mode" in files[p] for p in reviewed & files.keys()):
+            indexed = index_entries(repo, git)
         for path in reviewed & files.keys():
             try:
-                data = read(repo, None, path, git, protected)
+                if "index_mode" in files[path] and (path not in indexed or indexed[path][1] != files[path]["index_mode"]):
+                    raise StaleSource("index mode changed")
+                data = read(repo, None, path, git, protected, files[path])
                 if files[path].get("sha256") != digest(data):
                     raise ValueError
             except (OSError, ValueError, RuntimeError):
@@ -142,7 +172,7 @@ def verify(plan, report, repo, git, protected, add):
         try:
             if path not in sources:
                 sources.clear()
-                data = read(repo, plan.get("snapshot"), path, git, protected)
+                data = read(repo, plan.get("snapshot"), path, git, protected, item)
                 if digest(data) != item.get("sha256"):
                     raise ValueError("stale")
                 sources[path] = lines(data)

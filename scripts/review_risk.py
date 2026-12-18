@@ -92,7 +92,7 @@ def scan(row, changes, custom):
         if CACHE.search(text):
             signal(row, "cache", side, number)
         if side == "old":
-            js = ext in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+            js = ext in {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
             if ((js or ext in {".py", ".rs", ".go"}) and FUNCTION.match(text)) or (js and METHOD.match(text)):
                 signal(row, "signature", side, number)
             if ext in CONFIG and re.match(r"""^\s*["']?[\w.-]+["']?\s*[:=]""", text):

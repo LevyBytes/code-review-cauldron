@@ -174,10 +174,14 @@ def git(repo: Path, *args: str, stdin=b"") -> bytes:
     if args[0] not in READ_ONLY_GIT and args not in {
         ("hash-object", "-t", "tree", "--stdin"), ("config", "--null", "--name-only", "--list"),
         ("check-attr", "-z", "--stdin", "filter"), ("config", "--bool", "--get", "core.filemode")
-    } and args[:2] != ("cat-file", "commit"):
+    } and not (len(args) == 3 and args[0] == "cat-file" and args[1] in {"commit", "-s", "blob"}):
         raise ValueError(f"refusing a Git command that is not on the read-only list: {args[0]}")
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C",
                GIT_NO_LAZY_FETCH="1")
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH", "GIT_NAMESPACE",
+                "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE"):
+        env.pop(key, None)
     command = ["git", "--no-pager", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-C", str(repo), *args]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
@@ -245,15 +249,14 @@ def empty_tree(repo):
 
 
 def workspace_changes(repo, base, config, options):
-    entries = git(repo, "ls-files", "-t", "-z", "--cached").split(b"\0")
-    indexed = {entry[2:].decode("utf-8", "surrogateescape"): entry[:1] for entry in entries if entry}
+    indexed = evidence.index_entries(repo, git)
     keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
     filemode = (b"core.filemode" not in keys or
                 git(repo, "config", "--bool", "--get", "core.filemode").strip() == b"true")
     drivers = {key[7:key.rindex(b".")] for key in keys
                if key.startswith(b"filter.") and key.endswith((b".clean", b".process"))}
     if drivers:
-        tracked = b"".join(entry[2:] + b"\0" for entry in entries if entry)
+        tracked = b"".join(path.encode("utf-8", "surrogateescape") + b"\0" for path in indexed)
         attrs = git(repo, "check-attr", "-z", "--stdin", "filter", stdin=tracked).split(b"\0")
         if drivers.intersection(attrs[2::3]):
             raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
@@ -269,45 +272,54 @@ def workspace_changes(repo, base, config, options):
     for path in sorted(indexed.keys() | original.keys()):
         if protected_path(path, config["exclusions"]):
             continue
-        if any_match(options.exclude, path):
-            records.append({"path": path, "status": "tracked", "reason": "excluded by --exclude"})
-            continue
+        owner_excluded = any_match(options.exclude, path)
         if path not in indexed:
-            records.append({"path": path, "status": "deleted"})
+            deleted = {"path": path, "status": "deleted"}
+            if owner_excluded:
+                deleted["reason"] = "excluded by --exclude"
+            records.append(deleted)
             continue
+        tag, index_mode = indexed[path]
         try:
             # During collection read_head is a no-op. Check presence separately
             # so excluded paths can still report a genuine deletion.
             (repo / path).lstat()
+            if owner_excluded:
+                records.append({"path": path, "status": "tracked", "reason": "excluded by --exclude"})
+                continue
             verdict, reason = classify(path, "tracked", config, options)
             if verdict == "excluded":
                 records.append({"path": path, "status": "tracked", "reason": reason})
                 continue
             with evidence.verified_local_file(repo / path) as (handle, info):
-                if path not in original:
-                    records.append({"path": path, "status": "added"})
-                    continue
-                mode, oid = original[path]
+                mode, oid = original.get(path, (None, base))
                 blob = hashlib.new("sha256" if len(oid) == 64 else "sha1", usedforsecurity=False)
                 blob.update(f"blob {info.st_size}\0".encode("ascii"))
+                observed = hashlib.sha256()
                 for chunk in iter(lambda: handle.read(131072), b""):
                     blob.update(chunk)
-                current_mode = "100755" if info.st_mode & 0o100 else "100644"
-                if not filemode and mode.startswith("100"):
-                    current_mode = mode
-                if blob.hexdigest() == oid and current_mode == mode:
+                    observed.update(chunk)
+                local_mode = evidence.executable_mode(info)
+                current_mode = local_mode if filemode else index_mode or mode
+                staged_change = index_mode is not None and index_mode != mode
+                if mode and blob.hexdigest() == oid and current_mode == mode and not staged_change:
                     continue
-                status = "modified" if mode.startswith("100") else "type-changed"
-                record = {"path": path, "status": status}
-                if current_mode != mode:
+                status = "added" if not mode else "modified" if mode.startswith("100") else "type-changed"
+                record = {"path": path, "status": status, "index_mode": index_mode,
+                          "_observed": observed.hexdigest()}
+                if filemode:
+                    record["worktree_mode"] = local_mode
+                if mode and (current_mode != mode or staged_change):
                     record.update(old_mode=mode, new_mode=current_mode)
                 records.append(record)
         except (FileNotFoundError, NotADirectoryError):
-            if indexed[path] == b"S":
-                records.append({"path": path, "status": "tracked", "reason": "skip-worktree; absent locally"})
-                continue
-            if path in original:
-                records.append({"path": path, "status": "deleted"})
+            if tag == "S" or owner_excluded or path in original:
+                missing = {"path": path, "status": "tracked" if tag == "S" or path not in original else "deleted"}
+                if owner_excluded:
+                    missing["reason"] = "excluded by --exclude"
+                elif tag == "S":
+                    missing["reason"] = "skip-worktree; absent locally"
+                records.append(missing)
         except (OSError, ValueError, RuntimeError):
             records.append({"path": path, "status": "tracked", "reason": "unsafe local target; do not follow or open"})
     return records
@@ -330,7 +342,8 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
         raise GitError("--repo must name the Git worktree root")
     if options.mode == "tree":
         meta["listing"] = "git ls-files --cached --others --exclude-standard"
-        return meta, parse_paths(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "existing")
+        listing = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        return meta, parse_paths(b"\0".join(dict.fromkeys(listing.split(b"\0"))), "existing")
     if options.mode == "workspace":
         try:
             base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
@@ -409,6 +422,7 @@ def build_plan(repo: Path, options) -> dict:
             excluded.append({**record, "reason": "old path excluded by --exclude"})
         else:
             admitted.append(record)
+    observed = {r["path"]: r.pop("_observed") for r in admitted if "_observed" in r}
     inventory = risk.inventory(admitted)
     for row, record in zip(inventory, admitted):
         if "reason" in record or any_match(options.exclude, record["path"]):
@@ -425,9 +439,12 @@ def build_plan(repo: Path, options) -> dict:
         item = {**record, "pages": value, "changed": []}
         files.append(item)
         try:
-            data = read(record["path"])
+            data = evidence.read(repo, snapshot, record["path"], git, blocked, record)
             new = evidence.lines(data)
-            item["sha256"] = evidence.digest(data)
+            digest = evidence.digest(data)
+            if observed.get(record["path"], digest) != digest:
+                raise evidence.StaleSource("workspace bytes changed")
+            item["sha256"] = digest
             if options.mode != "tree":
                 before = b"" if record["status"] in ("added", "untracked") else read(
                     record.get("old_path", record["path"]), base)
@@ -443,6 +460,9 @@ def build_plan(repo: Path, options) -> dict:
                         else:
                             item["removed"].append([number, number])
                 risk.scan(row, changes, patterns)
+        except evidence.StaleSource:
+            item["stale"] = True
+            risk.signal(row, "unavailable")
         except (ValueError, OSError, RuntimeError):
             risk.signal(row, "unavailable")
     files.sort(key=lambda item: (item["path"], item["status"]))
@@ -453,7 +473,7 @@ def build_plan(repo: Path, options) -> dict:
             "counts": {"files": len(files), "excluded": len(excluded)}}
     paths = [r["path"] for r in admitted]
     plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths,
-                                          lambda path: blocked(path) or unsafe_local(path), read)
+                                          blocked, read, {item["path"] for item in files if "sha256" in item})
     rules = {str(p.relative_to(SKILL)): evidence.digest(p.read_bytes())
              for folder in ("scripts", "assets", "references")
              for p in (SKILL / folder).rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".json")}
