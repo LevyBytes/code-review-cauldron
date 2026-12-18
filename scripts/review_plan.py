@@ -15,6 +15,7 @@ Exit status: 0 plan written, 1 a Git command failed, 2 bad arguments or unreadab
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -32,12 +33,11 @@ import review_impact
 import review_risk as risk
 RULE_MAP = SKILL / "assets" / "rule-map.json"
 EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
-READ_ONLY_GIT = {"rev-parse", "ls-files", "diff", "merge-base", "show"}
+READ_ONLY_GIT = {"rev-parse", "ls-files", "ls-tree", "diff", "merge-base", "show"}
 PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
-# Only the review handoff takes literal paths. Inventory needs Git exclusion pathspecs.
 # A literal new-side file can also match an old directory. With renames off,
 # all descendants of that old directory are deletions, never part of this patch.
-REVIEW_PATCH = ["--literal-pathspecs", *PATCH, "--diff-filter=d"]
+REVIEW_PATCH = ["--literal-pathspecs", *PATCH, "--diff-filter=d", "--submodule=short"]
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "type-changed",
           "U": "unmerged", "X": "unknown"}
 PROBE = "\x00probe"
@@ -244,17 +244,7 @@ def empty_tree(repo):
     return git(repo, "hash-object", "-t", "tree", "--stdin").decode().strip()
 
 
-def unsafe_tracked_target(target):
-    try:
-        target.lstat()
-    except (FileNotFoundError, NotADirectoryError):
-        return False  # Let Git report deletions, including directory-to-file swaps.
-    except OSError:
-        return True
-    return not evidence.safe_local_target(target)
-
-
-def workspace_exclusions(repo, config, options):
+def workspace_changes(repo, base, config, options):
     tracked = git(repo, "ls-files", "-z", "--cached")
     keys = git(repo, "config", "--null", "--name-only", "--list").split(b"\0")
     drivers = {key[7:key.rindex(b".")] for key in keys
@@ -263,20 +253,48 @@ def workspace_exclusions(repo, config, options):
         attrs = git(repo, "check-attr", "-z", "--stdin", "filter", stdin=tracked).split(b"\0")
         if drivers.intersection(attrs[2::3]):
             raise GitError("workspace comparison refused: configured Git conversion filter on tracked files")
-    # Even a name-only worktree diff may compare bytes when stat data changed.
-    pathspecs, excluded_records = [], []
-    for path in dict.fromkeys(item["path"] for item in parse_paths(tracked, "tracked")):
-        if not protected_path(path, config["exclusions"]):
-            if any_match(options.exclude, path):
-                reason = "excluded by --exclude"
-            elif unsafe_tracked_target(repo / path):
-                reason = "unsafe local target; do not follow or open"
-            else:
+    # Compare HEAD object IDs with bytes from validated descriptors. Even a
+    # name-only Git worktree diff can reopen a path after validation.
+    original = {}
+    for entry in git(repo, "ls-tree", "-rz", "--full-tree", base).split(b"\0"):
+        if entry:
+            header, name = entry.split(b"\t", 1)
+            mode, _, oid = header.decode("ascii").split()
+            original[name.decode("utf-8", "surrogateescape")] = (mode, oid)
+    records = []
+    indexed = {item["path"] for item in parse_paths(tracked, "tracked")}
+    for path in sorted(indexed | original.keys()):
+        if protected_path(path, config["exclusions"]):
+            continue
+        if any_match(options.exclude, path):
+            records.append({"path": path, "status": "tracked", "reason": "excluded by --exclude"})
+            continue
+        if path not in indexed:
+            records.append({"path": path, "status": "deleted"})
+            continue
+        try:
+            with evidence.verified_local_file(repo / path) as (handle, info):
+                if path not in original:
+                    records.append({"path": path, "status": "added"})
+                    continue
+                mode, oid = original[path]
+                blob = hashlib.new("sha256" if len(oid) == 64 else "sha1", usedforsecurity=False)
+                blob.update(f"blob {info.st_size}\0".encode("ascii"))
+                for chunk in iter(lambda: handle.read(131072), b""):
+                    blob.update(chunk)
+                mode_changed = os.name != "nt" and bool(info.st_mode & 0o100) != (mode == "100755")
+                if blob.hexdigest() == oid and not mode_changed and mode.startswith("100"):
+                    continue
+                status = "modified" if mode.startswith("100") else "type-changed"
+        except (FileNotFoundError, NotADirectoryError):
+            if path not in original:
                 continue
-            # Comparing the worktree would read content. Do not claim a change.
-            excluded_records.append({"path": path, "status": "tracked", "reason": reason})
-        pathspecs.append(":(exclude,literal)" + path)
-    return pathspecs, excluded_records
+            status = "deleted"
+        except (OSError, ValueError, RuntimeError):
+            records.append({"path": path, "status": "tracked", "reason": "unsafe local target; do not follow or open"})
+            continue
+        records.append({"path": path, "status": status})
+    return records
 
 
 def inside_checkout(repo):
@@ -302,11 +320,10 @@ def collect(repo: Path, options, config: dict) -> tuple[dict, list[dict]]:
             base = git(repo, "rev-parse", "--verify", "HEAD").decode().strip()
         except GitError:
             base = empty_tree(repo)
-        excluded, excluded_records = workspace_exclusions(repo, config, options)
-        meta.update({"base": base, "diff_args": [*REVIEW_PATCH, base, "--"]})
-        tracked = parse_name_status(git(repo, *PATCH, "--name-status", "-z", base, "--", *excluded))
+        meta["base"] = base
+        tracked = workspace_changes(repo, base, config, options)
         untracked = parse_paths(git(repo, "ls-files", "-z", "--others", "--exclude-standard"), "untracked")
-        return meta, tracked + excluded_records + untracked
+        return meta, tracked + untracked
     if options.mode == "range":
         target = git(repo, "rev-parse", "--verify", (options.to or "HEAD") + "^{commit}").decode().strip()
         merge_base = git(repo, "merge-base", options.from_ref, target).decode().strip()

@@ -1,5 +1,8 @@
 """Bind evidence to a reviewed snapshot. Never execute source or submitted replacements."""
 import hashlib
+import os
+import stat
+from contextlib import contextmanager
 import json
 import re
 import warnings
@@ -30,6 +33,21 @@ def safe_local_target(target):
         return False
 
 
+@contextmanager
+def verified_local_file(target):
+    """Bind validation and reads to one open regular file, including on Windows."""
+    initial = target.lstat()
+    if not stat.S_ISREG(initial.st_mode) or initial.st_nlink != 1 or target.resolve(strict=True) != target:
+        raise ValueError("unsafe local target")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(target, flags), "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if (not os.path.samestat(initial, opened) or not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1):
+            raise ValueError("local target changed")
+        yield handle, opened
+
+
 def read(repo, ref, path, git, protected):
     if not safe(path) or protected(path):
         raise ValueError("protected or unsafe source")
@@ -38,9 +56,7 @@ def read(repo, ref, path, git, protected):
             raise ValueError("expected a resolved revision")
         return git(repo, "show", "--no-textconv", f"{ref}:{path}")
     target = repo / path
-    if not safe_local_target(target):
-        raise ValueError("source unavailable")
-    with target.open("rb") as handle:
+    with verified_local_file(target) as (handle, _):
         return handle.read(LIMIT + 1)
 
 

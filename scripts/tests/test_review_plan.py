@@ -169,12 +169,12 @@ class PlanningBoundaries(unittest.TestCase):
         (self.repo / "b.py").write_bytes(b"pass\n")
         with patch.object(review_plan, "git") as git:
             git.side_effect = [b"\n", b"a"*40, b"a.py\0a.py\0b.py\0.env\0", b"",
-                               b"A\0b.py\0", b""]
+                               b"", b""]
             with patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
                 plan = review_plan.build_plan(self.repo, self.options)
             self.assertEqual([call.args[2] for call in read.call_args_list], ["b.py"])
-            self.assertIn(":(exclude,literal)a.py", git.call_args_list[-2].args)
-            self.assertEqual(plan["diff_args"][:2], ["--literal-pathspecs", "diff"])
+            self.assertEqual(git.call_args_list[-2].args[1], "ls-tree")
+            self.assertNotIn("diff_args", plan)
             self.assertEqual(plan["groups"], [["b.py"]])
             self.assertEqual(plan["excluded"], [{"path": "a.py", "status": "tracked", "reason": "excluded by --exclude"}])
             self.assertEqual([r["path"] for r in plan["risk_inventory"]], ["a.py", "b.py"])
@@ -192,9 +192,8 @@ class PlanningBoundaries(unittest.TestCase):
                 return b"alias.py\0gone.py\0safe.py\0" if "--cached" in args else b""
             if command == "config":
                 return b""
-            self.assertEqual(command, "diff")
-            self.assertEqual(args[args.index("--")+1:], (":(exclude,literal)alias.py",))
-            return b"D\0gone.py\0A\0safe.py\0"
+            self.assertEqual(command, "ls-tree")
+            return b"100644 blob " + b"a"*40 + b"\tgone.py\0"
         with patch.object(review_plan, "git", side_effect=inventory), \
                 patch.object(review_plan.evidence, "read", wraps=review_plan.evidence.read) as read:
             plan = review_plan.build_plan(self.repo, self.options)
@@ -205,6 +204,36 @@ class PlanningBoundaries(unittest.TestCase):
         self.assertIn("unsafe local target", excluded["alias.py"]["reason"])
         self.assertEqual(plan["risk_inventory"][0]["reason"], excluded["alias.py"]["reason"])
         self.assertNotIn("sentinel", json.dumps(plan))
+
+    def test_workspace_compares_verified_handles_only(self):
+        import hashlib
+        for name in ("same.py", "edit.py", "swap.py"):
+            (self.repo / name).write_bytes(b"pass\n")
+        alias = self.repo / ".env"
+        alias.write_bytes(b"private")
+        oid = hashlib.sha1(b"blob 5\0pass\n", usedforsecurity=False).hexdigest().encode()
+        tree = b"100644 blob " + oid + b"\tsame.py\0" + b"100644 blob " + b"b"*40 + b"\tedit.py\0"
+        original_open = review_plan.os.open
+        def swap(path, flags):
+            if path.name == "swap.py":
+                path.unlink()
+                path.hardlink_to(alias)
+            return original_open(path, flags)
+        with patch.object(review_plan.os, "open", side_effect=swap), patch.object(review_plan, "git") as git:
+            git.side_effect = [b"same.py\0edit.py\0swap.py\0", b"", tree]
+            records = review_plan.workspace_changes(self.repo, "HEAD", self.config, self.options)
+            self.assertNotIn("diff", [call.args[1] for call in git.call_args_list])
+        self.assertEqual(records[0], {"path": "edit.py", "status": "modified"})
+        self.assertEqual(records[1]["path"], "swap.py")
+        self.assertIn("unsafe", records[1]["reason"])
+        self.assertEqual(len(records), 2)
+
+    def test_submodule_patch_cannot_inherit_inline_setting(self):
+        for mode in ("range", "commit"):
+            self.options.mode, self.options.commit, self.options.from_ref = mode, "HEAD", "main"
+            with patch.object(review_plan, "git", side_effect=[b"\n", b"tip", b"base", b"M\0module.py\0"]):
+                meta, _ = review_plan.collect(self.repo, self.options, self.config)
+            self.assertIn("--submodule=short", meta["diff_args"][:-1])
 
     def test_directory_replacement_keeps_deletion_out_of_file_patch(self):
         for mode in ("commit", "range"):
@@ -290,11 +319,10 @@ class PlanningBoundaries(unittest.TestCase):
                 self.assertEqual(git.call_args.args[1], "check-attr")
             git.side_effect = [b"\n", review_plan.GitError(), b"e"*64, b".env\0x.py\0",
                                b"filter.other.clean\0", b"x.py\0filter\0unspecified\0", b"", b""]
-            meta, _ = review_plan.collect(self.repo, self.options, self.config)
+            meta, records = review_plan.collect(self.repo, self.options, self.config)
             self.assertEqual(meta["base"], "e"*64)
-            diff = git.call_args_list[-2].args
-            self.assertIn("--no-renames", diff)
-            self.assertIn(":(exclude,literal).env", diff)
+            self.assertEqual(git.call_args_list[-2].args[1], "ls-tree")
+            self.assertEqual(records, [])
 
     def test_nested_repository_scope(self):
         with patch.object(review_plan, "git", return_value=b"src/\n"):
