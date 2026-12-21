@@ -60,7 +60,7 @@ class Classification(unittest.TestCase):
     def test_tests_are_left_out_unless_included(self):
         self.assertEqual(self.verdict("pkg/app_test.go"), ("excluded", "test code or fixture"))
         self.assertEqual(self.verdict("pkg/app_test.go", include_tests=True),
-                         ("review", ["references/application-languages/go.md"]))
+                         ("review", ["references/application-languages/go.md", "references/language-traps/go.md"]))
 
     def test_other_exclusion_groups_and_types(self):
         self.assertEqual(self.verdict("web/node_modules/x/index.js")[1], "dependency or vendored code")
@@ -74,7 +74,8 @@ class Classification(unittest.TestCase):
 
     def test_rule_pages_and_default(self):
         self.assertEqual(self.verdict("src/main.rs")[1], ["references/systems-languages/rust.md"])
-        self.assertEqual(self.verdict("Gemfile")[1], ["references/application-languages/ruby.md"])
+        self.assertEqual(self.verdict("Gemfile")[1], ["references/application-languages/ruby.md",
+                                                      "references/language-traps/ruby.md"])
         self.assertEqual(self.verdict(".github/workflows/ci.yml")[1], ["references/infrastructure-and-ci/github-workflows.md"])
         self.assertEqual(self.verdict("config/app.yml")[1], ["references/data-and-schemas/yaml.md"])
         self.assertEqual(self.verdict("web/package.json")[1], ["references/build-manifests/package-json.md"])
@@ -96,7 +97,8 @@ class Classification(unittest.TestCase):
         for page in mapped:
             self.assertTrue((SKILL / page).is_file(), page)
         not_rules = {"workflow", "open-code-review-guidance", "open-code-review-agents",
-                     "open-code-review-rule-layers", "pr-agent-guidance", "pr-agent-tools"}
+                     "open-code-review-rule-layers", "pr-agent-guidance", "pr-agent-tools",
+                     "review-method", "cross-cutting-checks"}
         areas = [p for p in (SKILL / "references").iterdir() if p.is_dir() and p.name not in not_rules]
         pages = {p.relative_to(SKILL).as_posix() for area in areas for p in area.glob("*.md") if p.name != "INDEX.md"}
         self.assertEqual(sorted(pages - mapped), [])

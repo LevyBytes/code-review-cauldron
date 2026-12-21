@@ -1,14 +1,18 @@
 # Running the review
 
+When the plan's files talk to a protocol, device standard or platform API, scan the plan and fetch the missing specifications first, as [protocol knowledge](protocol-knowledge.md) says.
+
 Review each group in one pass, giving every file in it its own review with its rule pages open, then fact-check the findings and trace any behavior change.
 
 ## Review each file
 
-1. Open the file's rule pages from its `pages` in the plan, or the [general checks](../general-checks.md) when it has none.
-2. Read its diff as [preparing a review](preparing-a-review.md) shows, and read whatever else the judgment needs.
-3. Review it under [Open Code Review's file review prompt](../open-code-review-guidance/review-task.md), [PR-Agent's reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) and Step 4 of [Open Code Review's delegation steps](../open-code-review-guidance/delegation-review-and-report.md).
-4. Record each finding in `report.json` with the fields [the report](report-format.md) lists, including the 0 to 10 `confidence` that [PR-Agent's issue fields](../pr-agent-guidance/reviewer-issue-fields.md) define.
-5. Mark the file `reviewed`, or `skipped` with a concrete reason.
+1. Open the file's rule pages from its `pages` in the plan, or the [general checks](../general-checks.md) when it has none, and the [cross-cutting checks](../cross-cutting-checks/INDEX.md) that match what the change touches.
+2. Read its diff as [preparing a review](preparing-a-review.md) shows, then the code that decides how the changed lines behave: the whole changed functions, their inputs' definitions, their callers and their tests, as [tracing a file](../review-method/tracing-a-file.md) lists.
+3. List the group's [state chains](../review-method/state-chains.md), which can span several of its files, and trace each one through its success, error, timeout and cancellation paths, with the [interleaving checks](../review-method/interleavings.md) where tasks, threads or callbacks share state. Close every path as confirmed, ruled out or pending.
+4. Go over each changed function once for each of the [review lanes](../review-method/review-lanes.md), bugs, security and performance, with the questions in [tracing a file](../review-method/tracing-a-file.md), and check its callers, contracts and tests as [callers and tests](../review-method/callers-and-tests.md) says.
+5. Hold the findings to [Open Code Review's file review prompt](../open-code-review-guidance/review-task.md), [PR-Agent's reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) and Step 4 of [Open Code Review's delegation steps](../open-code-review-guidance/delegation-review-and-report.md).
+6. Record each finding in `report.json` with the fields [the report](report-format.md) lists, written, rated and given its 0 to 10 `confidence` as [writing findings](../review-method/writing-findings.md) says; `confidence` is the field that [PR-Agent's issue fields](../pr-agent-guidance/reviewer-issue-fields.md) define.
+7. Mark the file `reviewed`, or `skipped` with a concrete reason.
 
 In tree mode there is no diff, so review each whole file under [Open Code Review's whole-file scan prompts](../open-code-review-guidance/scan-mode.md) instead: its plan task, main task, deduplication of a batch's findings and closing project summary.
 
@@ -47,6 +51,8 @@ Once every group is reviewed, check each finding against the diffs of its group 
 | `{{comments}}` | the group's findings |
 | `report_incorrect_comments` | remove each finding that meets Ground A or Ground B, with the disproving diff line in your notes |
 | `approve_all_comments` | keep every finding |
+
+The filter's two grounds rest on the diff alone. Then check each finding that survives against the code that decides its facts, as [verifying findings](../review-method/verifying-findings.md) says: keep it, drop it with the refuting lines in your notes, or move it to the pending items with the open fact named.
 
 The filter judges correctness only. Which findings lead the report, and which minor ones to leave out, follows the severity grouping in [the report](report-format.md).
 

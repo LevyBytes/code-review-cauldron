@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "owner": ".",
+  "topics": [
+    {"topic": "Python traps", "file": "references/language-traps/python.md", "summary": "Open when reviewing Python for mutable defaults, is on values, zero treated as missing, broad exception handlers, unstable hash() keys or Django queryset indexing.", "keywords": ["python", "mutable default", "truthiness", "hash", "Django"]},
+    {"topic": "JavaScript and TypeScript traps", "file": "references/language-traps/javascript-and-typescript.md", "summary": "Open when reviewing JavaScript or TypeScript for async forEach, missing awaits, || versus ??, casts and non-null assertions, Promise.all without cancellation or ignored interface parameters.", "keywords": ["javascript", "typescript", "forEach", "await", "nullish", "as cast"]},
+    {"topic": "Go traps", "file": "references/language-traps/go.md", "summary": "Open when reviewing Go for captured loop variables, typed nil interfaces, deferred Close errors, shadowed err, shared slice arrays or value receivers.", "keywords": ["go", "goroutine", "nil interface", "defer", "shadowing", "slices"]},
+    {"topic": "Java traps", "file": "references/language-traps/java.md", "summary": "Open when reviewing Java for boxed-number equality, unboxing nulls, equals without hashCode, String.split limits, provider fallbacks or new abstract interface methods.", "keywords": ["java", "Integer", "Optional", "hashCode", "split", "SimpleDateFormat"]},
+    {"topic": "Ruby traps", "file": "references/language-traps/ruby.md", "summary": "Open when reviewing Ruby for ||= on false, line-anchored regular expressions, unanchored allow lists, case-sensitive lookups, send or inline rescue nil.", "keywords": ["ruby", "||=", "regex anchors", "public_send", "rescue nil", "callbacks"]}
+  ]
+}

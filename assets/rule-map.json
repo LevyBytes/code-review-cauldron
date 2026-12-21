@@ -114,7 +114,8 @@
     "**/*.java"
    ],
    "pages": [
-    "references/application-languages/java.md"
+    "references/application-languages/java.md",
+    "references/language-traps/java.md"
    ]
   },
   {
@@ -122,7 +123,8 @@
     "**/*.go"
    ],
    "pages": [
-    "references/application-languages/go.md"
+    "references/application-languages/go.md",
+    "references/language-traps/go.md"
    ]
   },
   {
@@ -202,7 +204,8 @@
     "**/*.{ts,js,tsx,jsx,mjs,cjs,mts,cts}"
    ],
    "pages": [
-    "references/application-languages/javascript-and-typescript.md"
+    "references/application-languages/javascript-and-typescript.md",
+    "references/language-traps/javascript-and-typescript.md"
    ]
   },
   {
@@ -276,7 +279,8 @@
     "**/*.{py,pyi,ipynb}"
    ],
    "pages": [
-    "references/application-languages/python.md"
+    "references/application-languages/python.md",
+    "references/language-traps/python.md"
    ]
   },
   {
@@ -285,7 +289,8 @@
     "**/{Gemfile,Rakefile}"
    ],
    "pages": [
-    "references/application-languages/ruby.md"
+    "references/application-languages/ruby.md",
+    "references/language-traps/ruby.md"
    ]
   },
   {
