@@ -374,6 +374,28 @@ def analysis_chain(a):
     return {"markdown": "\n".join(parts), "calls": len(calls)}
 
 
+def log_refusal(arguments):
+    """Why a call's log may not be written, or None. A log never goes inside the reviewed folder,
+    which is the call's repo or its plan's repo; the check runs before the tool does anything."""
+    if not isinstance(arguments, dict) or "log" not in arguments:
+        return None
+    path = arguments["log"]
+    if not isinstance(path, str) or not path or any(c in path for c in "\0\r\n"):
+        return "log must be a file path"
+    roots = [arguments.get("repo")]
+    if isinstance(arguments.get("plan"), str):
+        try:
+            roots.append(json.loads(Path(arguments["plan"]).read_text(encoding="utf-8")).get("repo"))
+        except (OSError, ValueError, AttributeError):
+            pass
+    target = Path(path).resolve()
+    for root in roots:
+        if isinstance(root, str) and root and (target.is_relative_to(Path(root).resolve())
+                                               or target.parent.resolve().is_relative_to(Path(root).resolve())):
+            return f"refusing to write the log inside the reviewed folder: {path}"
+    return None
+
+
 def record_call(name, arguments, result):
     """Append one call to the log the arguments name; a log that cannot be written is reported on stderr."""
     path = arguments.get("log")
@@ -426,6 +448,9 @@ def handle(method, params):
     if not isinstance(name, str) or name not in BY_NAME:
         raise RpcError(-32602, f"Invalid params: unknown tool {name!r}")
     arguments = params.get("arguments", {})
+    refused = log_refusal(arguments)
+    if refused:
+        return {"resultType": "complete", "isError": True, "content": [{"type": "text", "text": refused}]}
     result = call_tool(name, arguments)
     if isinstance(arguments, dict):
         record_call(name, arguments, result)

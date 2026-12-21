@@ -39,6 +39,8 @@ class Fetch(unittest.TestCase):
         self.assertIn("first: 50", prior.QUERY)
 
     def test_refusals(self):
+        record = prior.fetch("owner/mutation-tests", 1, lambda args: page([]))
+        self.assertEqual(record["repository"], "owner/mutation-tests")
         for slug in ("owner", "a/b/c", "-x/y", "o/r;rm"):
             with self.assertRaises(ValueError):
                 prior.fetch(slug, 1, lambda a: b"")
@@ -46,6 +48,11 @@ class Fetch(unittest.TestCase):
             prior.run_gh(["api", "graphql", "-f", "query=mutation { x }"])
         with self.assertRaises(ValueError):
             prior.run_gh(["pr", "comment"])
+        with self.assertRaises(ValueError):
+            prior.run_gh(["api", "graphql", "-f", "query= subscription { x }"])
+
+    def test_patches_are_read_as_text(self):
+        self.assertIn("--text", prior.PATCH)
 
 
 class Placement(unittest.TestCase):
@@ -66,7 +73,7 @@ class Placement(unittest.TestCase):
             if args[0] == "blame":
                 rows = [f"{sha} {n} {n} 1\nsummary work {sha[0]}\n\tcode" for n, sha in enumerate(writers or [self.OLD], 1)]
                 return "\n".join(rows).encode()
-            return patches.get((args[6], args[7], args[-1]), b"")
+            return patches.get((args[-4], args[-3], args[-1]), b"")
         return git
 
     def place(self, finding, patches=None, missing=(), writers=None):

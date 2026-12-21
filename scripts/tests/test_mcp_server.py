@@ -107,6 +107,24 @@ class Protocol(unittest.TestCase):
             self.assertIn("1. `read_sections` (ok", markdown)
             self.assertIn("2. `read_sections` (failed", markdown)
 
+    def test_log_inside_the_reviewed_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "repo"
+            repo.mkdir()
+            kept = repo / "keep.txt"
+            kept.write_text("same", encoding="utf-8")
+            result = call("tools/call", {"name": "plan_review", "arguments": {
+                "repo": str(repo), "out": str(kept), "log": str(kept)}})["result"]
+            self.assertTrue(result["isError"])
+            self.assertIn("inside the reviewed folder", result["content"][0]["text"])
+            self.assertEqual(kept.read_text(encoding="utf-8"), "same")
+            plan = Path(temp) / "plan.json"
+            plan.write_text(json.dumps({"repo": str(repo)}), encoding="utf-8")
+            result = call("tools/call", {"name": "resolve_apis", "arguments": {
+                "plan": str(plan), "log": str(repo / "new.jsonl")}})["result"]
+            self.assertTrue(result["isError"])
+            self.assertFalse((repo / "new.jsonl").exists())
+
     def test_prior_findings_needs_a_fixed_head(self):
         with tempfile.TemporaryDirectory() as temp:
             plan = Path(temp) / "plan.json"

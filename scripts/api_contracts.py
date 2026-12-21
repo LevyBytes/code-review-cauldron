@@ -36,6 +36,7 @@ __attribute__ __declspec __has_include __typeof__ elseif
 DEFINE_WORDS = (r"def|function|func|fn|sub|class|struct|enum|union|interface|trait|type|typedef|macro|module|"
                 r"record|object|Function|Filter|proc|let|const|var|val|namespace|impl|protocol|extension")
 METHOD_WORDS = r"public|private|protected|internal|static|virtual|override|async|inline|export|abstract|final"
+PARAM_PREFIX = r"(?:\*{1,2}|&|\.\.\.|mut\s+)?"
 CONTROL_WORDS = (r"return|yield|await|throw|raise|if|elif|else|while|for|switch|case|do|print|assert|del|not|and|or|"
                  r"in|is|goto|new|delete|echo|defer|go|unless|until|when")
 SOURCE_SUFFIXES = (".html", ".htm", ".md", ".markdown", ".txt", ".rst", ".ts", ".h", ".json", ".yaml", ".yml")
@@ -102,9 +103,11 @@ def definition(name: str) -> re.Pattern[str]:
         rf"#\s*define\s+{n}\b",
         rf"^(?!(?:{CONTROL_WORDS})\b)[A-Za-z_][^;=(]*[\s*&:]{n}\s*\([^;]*$",
         # A function parameter: def run(callback), function f(a, cb), (cb) => ..., fn f(cb: F).
-        rf"\b(?:def|function|func|fn|sub|lambda)\b[^(]*\([^)]*(?<![\w$.]){n}(?![\w$])[^)]*\)",
-        rf"\(([^()]*(?<![\w$.]){n}(?![\w$])[^()]*)\)\s*=>",
-        rf"\blambda\b[^:]*(?<![\w$.]){n}(?![\w$])[^:]*:",
+        # Only the parameter's own name binds it: it opens the list or follows a comma, and is followed by
+        # a separator, a default, an annotation or a type, never a name used in a default or annotation.
+        rf"\b(?:def|function|func|fn|sub)\b[^(]*\((?:[^()]*,)?\s*{PARAM_PREFIX}{n}\s*(?=[,)=:]|\s+[\w\[*.&])",
+        rf"\((?:[^()]*,)?\s*{PARAM_PREFIX}{n}\s*(?=[,)=:])[^()]*\)\s*=>",
+        rf"\blambda\b(?:[^:]*,)?\s*{PARAM_PREFIX}{n}\s*(?=[,:=])",
         # A name bound by an import from this repository: a relative Python import or a ./ or ../ module.
         rf"^\s*from\s+\.[\w.]*\s+import\s+.*(?<![\w$.]){n}(?![\w$])",
         rf"^\s*import\s+.*(?<![\w$.]){n}(?![\w$]).*\bfrom\s+[\"']\.\.?/",

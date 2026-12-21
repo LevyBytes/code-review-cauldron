@@ -59,10 +59,15 @@ class Inventory(unittest.TestCase):
         yes = [("def run(callback):", "callback"), ("function go(a, cb) {", "cb"), ("const f = (cb) => cb()", "cb"),
                ("fn apply(f: F, x: u8) -> u8 {", "f"), ("from .helpers import execute as run_task", "run_task"),
                ("from ..pkg.util import (load, save)", "save"), ("import { start as boot } from './boot.js'", "boot"),
-               ("const { parse } = require('../lib/parse')", "parse"), ("handler = lambda event: event", "event")]
+               ("const { parse } = require('../lib/parse')", "parse"), ("handler = lambda event: event", "event"),
+               ("def read(path, opener=open):", "opener"), ("def read(path: Path):", "path"),
+               ("def f(*args, **kwargs):", "kwargs"), ("func serve(h Handler) {", "h")]
         for line, name in yes:
             self.assertTrue(contracts.defines(line, name), line)
-        for line, name in [("from os import path", "path"), ("import { readFile } from 'node:fs'", "readFile"),
+        for line, name in [("def read(path, opener=open):", "open"), ("def read(path: Path):", "Path"),
+                           ("def read(path: Path = Path(cwd)):", "cwd"), ("(cb = fallback) => cb()", "fallback"),
+                           ("handler = lambda event=default: event", "default"),
+                           ("from os import path", "path"), ("import { readFile } from 'node:fs'", "readFile"),
                            ("const { join } = require('path')", "join"), ("run(callback)", "callback")]:
             self.assertFalse(contracts.defines(line, name), line)
 

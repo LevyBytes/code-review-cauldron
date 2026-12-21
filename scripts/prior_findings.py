@@ -45,13 +45,15 @@ QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: String)
 SLUG = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
 VERDICTS = {"fixed", "open", "inherited", "inherited_reachable", "invalid"}
-PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0"]
+PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--text", "-U0"]
 CLAIM_LIMIT = 4000
 
 
 def run_gh(args: list[str]) -> bytes:
     """Run a read-only gh command without a console window."""
-    if args[:2] != ["api", "graphql"] or any("mutation" in a for a in args):
+    queries = [a[len("query="):] for a in args if a.startswith("query=")]
+    # Only the operation type decides: a query opens with "query" or "{", never "mutation" or "subscription".
+    if args[:2] != ["api", "graphql"] or len(queries) != 1 or not re.match(r"\s*(?:query\b|\{)", queries[0]):
         raise ValueError("only read-only GraphQL queries are run")
     done = subprocess.run(["gh", *args], capture_output=True, timeout=120, check=False, stdin=subprocess.DEVNULL,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
