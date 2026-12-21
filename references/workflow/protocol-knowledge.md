@@ -26,6 +26,10 @@ python "$env:DEVSKILLS/context-management-with-markdown/scripts/self_improvement
 
 Prefer, in this order: the official specification, the platform vendor's documentation, then the reference implementation's source (such as SANE's backends or Microsoft's hcsshim) where the specification is silent. Find the page the code's version needs: a specification's landing page often links to the PDF or section that holds the rules, so follow it and save that too. A page that refuses scripts is opened in a browser and saved with `--page`, as the research store page says. When no official copy can be had, use the most authoritative copy found and say so in the summary.
 
+## External calls
+
+The planner lists, under each file's `apis`, the names its changed lines call that the repository does not define, such as `MoveFileExW`, `strtok_s` or `querySelector`. Each needs official documentation in the store before the review is complete. `resolve_apis` on the [MCP server](mcp-server.md) gives the saved sections about each name and the names still missing. For each missing name, find its official reference page, such as Microsoft Learn for Win32 and the C runtime, MDN for web APIs or the language's own library reference, and save it with `fetch_docs`. One page often covers a family, such as `strcpy_s, wcscpy_s, _mbscpy_s`. Read the sections the code depends on with `read_sections` and cite them in the file's verdicts. A name the inventory took for external but the repository defines is marked `internal` with its definition's line.
+
 ## Write the summary
 
 Read each saved source in full, then write the body of its `SUMMARY_<id>.md`:

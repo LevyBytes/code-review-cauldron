@@ -1,0 +1,106 @@
+"""MCP 2026-07-28 conformance of the stdio server, with synthetic inputs only."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import mcp_server as server
+
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def call(method, params=None, ident=1, meta=True):
+    params = dict(params or {})
+    if meta:
+        params["_meta"] = META
+    return server.respond({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+
+
+class Protocol(unittest.TestCase):
+    def test_discover(self):
+        result = call("server/discover")["result"]
+        self.assertEqual(result["resultType"], "complete")
+        self.assertEqual(result["supportedVersions"], ["2026-07-28"])
+        self.assertEqual(result["capabilities"], {"tools": {}})
+        self.assertEqual(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "code-review-cauldron")
+        self.assertGreaterEqual(result["ttlMs"], 0)
+        self.assertIn(result["cacheScope"], ("public", "private"))
+
+    def test_meta_and_versions(self):
+        self.assertEqual(call("server/discover", meta=False)["error"]["code"], -32602)
+        bad = server.respond({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": dict(
+            META, **{"io.modelcontextprotocol/protocolVersion": "1900-01-01"})}})
+        self.assertEqual(bad["error"]["code"], -32022)
+        self.assertEqual(bad["error"]["data"], {"supported": ["2026-07-28"], "requested": "1900-01-01"})
+        no_caps = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+        self.assertEqual(server.respond({"jsonrpc": "2.0", "id": 3, "method": "tools/list",
+                                         "params": {"_meta": no_caps}})["error"]["code"], -32602)
+        legacy = server.respond({"jsonrpc": "2.0", "id": 4, "method": "initialize",
+                                 "params": {"protocolVersion": "2025-11-25"}})
+        self.assertEqual(legacy["error"]["code"], -32022)
+        self.assertIn("2026-07-28", legacy["error"]["message"])
+
+    def test_messages(self):
+        self.assertIsNone(server.respond({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                          "params": {"requestId": 1}}))
+        self.assertEqual(call("resources/list")["error"]["code"], -32601)
+        self.assertEqual(server.respond({"jsonrpc": "2.0", "id": None, "method": "tools/list"})["error"]["code"], -32600)
+        self.assertEqual(server.respond([1])["error"]["code"], -32600)
+        self.assertEqual(call("tools/list", {"cursor": "x"})["error"]["code"], -32602)
+
+    def test_tools_list(self):
+        first, second = call("tools/list")["result"], call("tools/list")["result"]
+        self.assertEqual(first, second)
+        self.assertEqual(first["resultType"], "complete")
+        names = [tool["name"] for tool in first["tools"]]
+        self.assertEqual(names, ["plan_review", "scan_protocols", "resolve_apis", "fetch_docs", "read_sections",
+                                 "check_coverage"])
+        for tool in first["tools"]:
+            self.assertRegex(tool["name"], r"^[A-Za-z0-9_.-]{1,128}$")
+            self.assertEqual(tool["inputSchema"]["type"], "object")
+            self.assertIn("annotations", tool)
+        self.assertIn("ttlMs", first)
+
+    def test_tool_errors(self):
+        self.assertEqual(call("tools/call", {"name": "nope"})["error"]["code"], -32602)
+        result = call("tools/call", {"name": "read_sections", "arguments": {"bogus": 1}})["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["resultType"], "complete")
+        result = call("tools/call", {"name": "plan_review", "arguments": {"repo": "x", "out": "y", "group_size": 0}})
+        self.assertIn("at least 1", result["result"]["content"][0]["text"])
+
+    def test_read_sections(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "a.md").write_text("# Rules\nCall Open first.\n# Errors\nnone\n", encoding="utf-8")
+            listed = call("tools/call", {"name": "read_sections", "arguments": {"source": "a.md", "research": temp}})
+            result = listed["result"]
+            self.assertFalse(result["isError"])
+            self.assertEqual([s["id"] for s in result["structuredContent"]["sections"]], ["rules", "errors"])
+            self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+            found = call("tools/call", {"name": "read_sections",
+                                        "arguments": {"source": "a.md", "research": temp, "contains": "Open"}})
+            self.assertEqual(found["result"]["structuredContent"]["sections"][0]["text"], "Call Open first.")
+            escape = call("tools/call", {"name": "read_sections", "arguments": {"source": "../x.md", "research": temp}})
+            self.assertTrue(escape["result"]["isError"])
+
+
+class Stdio(unittest.TestCase):
+    def test_one_message_per_line_and_exit_on_close(self):
+        lines = [json.dumps({"jsonrpc": "2.0", "id": "d", "method": "server/discover", "params": {"_meta": META}}),
+                 "", "{not json", json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                              "params": {"requestId": "d"}}),
+                 json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": {"_meta": META}})]
+        done = subprocess.run([sys.executable, "-X", "utf8", "-I", "-B", str(Path(server.__file__))],
+                              input="\n".join(lines) + "\n", capture_output=True, text=True, encoding="utf-8",
+                              timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False)
+        self.assertEqual(done.returncode, 0)
+        replies = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], ["d", None, 7])
+        self.assertEqual(replies[1]["error"]["code"], -32700)
+
+
+if __name__ == "__main__":
+    unittest.main()

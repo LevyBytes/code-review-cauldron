@@ -1,0 +1,398 @@
+"""Code Review Cauldron's review tools as a Model Context Protocol server over stdio.
+
+Usage:
+  python mcp_server.py
+
+Speaks MCP revision 2026-07-28 with the Python standard library only: one JSON-RPC message per
+line on standard input and output, logs on standard error. Every request carries its protocol
+version and client capabilities in params._meta; there is no initialize handshake. It answers
+server/discover, tools/list and tools/call, ignores notifications such as notifications/cancelled
+(each call runs to completion before the next line is read), and exits when standard input closes.
+
+Each tool runs the matching script's own command line, so the scripts' checks apply unchanged:
+plan_review (review_plan.py), scan_protocols (protocol_scan.py), resolve_apis and read_sections
+(api_contracts.py), fetch_docs (the context management skill's study_fetch.py, found through
+DEVSKILLS) and check_coverage (review_coverage.py, check only). The research store comes from the
+call's research argument, else the RESEARCH environment variable.
+
+Only fetch_docs uses the network or writes to the research store; plan_review writes only its out
+file. Git runs read-only, through the planner's allowlist.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+import api_contracts  # noqa: E402
+import protocol_scan  # noqa: E402
+import review_coverage  # noqa: E402
+import review_plan  # noqa: E402
+
+PROTOCOL = "2026-07-28"
+SUPPORTED = [PROTOCOL]
+SERVER = {"name": "code-review-cauldron", "version": "1.0.0"}
+TTL = {"ttlMs": 3_600_000, "cacheScope": "public"}
+INSTRUCTIONS = (
+    "Review a change in this order: plan_review; scan_protocols; resolve_apis; for each unresolved name, "
+    "find its official documentation page and save it with fetch_docs; read_sections to read what the "
+    "saved pages say; review; then check_coverage until it reports ok. Platform and library behavior is "
+    "never assumed: every external call in the plan needs a verdict citing a saved section that names it.")
+STUDY_FETCH = Path("context-management-with-markdown/scripts/self_improvement/research/studies/study_fetch.py")
+
+
+def string(description, **extra):
+    return {"type": "string", "description": description, **extra}
+
+
+RESEARCH_ARG = string("Research store folder; defaults to the RESEARCH environment variable.")
+TOOLS = [
+    {"name": "plan_review", "title": "Plan a review",
+     "description": "Choose the files to review, their rule pages, groups, risk signals and the external calls "
+                    "their changed lines make. Writes the plan JSON to out, outside the reviewed folder.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["repo", "out"], "properties": {
+         "repo": string("Repository or folder to review."),
+         "out": string("Where to write plan.json; must be outside the reviewed folder."),
+         "mode": string("What to review.", enum=["workspace", "range", "commit", "tree"], default="workspace"),
+         "from": string("Range mode: the branch or commit the change starts from."),
+         "to": string("Range mode: the target; defaults to HEAD."),
+         "commit": string("Commit mode: the commit to review."),
+         "exclude": {"type": "array", "items": {"type": "string"}, "description": "Extra globs to leave out."},
+         "include_tests": {"type": "boolean", "description": "Review test code and fixtures too."},
+         "group_size": {"type": "integer", "minimum": 1, "description": "Most files per group (default 10)."},
+         "previous": string("Prior successful coverage result.")}},
+     "outputSchema": {"type": "object", "required": ["plan", "plan_id", "files"], "properties": {
+         "plan": {"type": "string"}, "plan_id": {"type": "string"},
+         "files": {"type": "array", "items": {"type": "object"}}, "excluded": {"type": "integer"},
+         "groups": {"type": "array"}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "scan_protocols", "title": "Find protocols and platform APIs",
+     "description": "Search the plan's changed lines and the lines near them for protocol and platform API "
+                    "signals; list the matching lines, the store summaries that cover each protocol, and the "
+                    "official sources still to fetch.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["plan"], "properties": {
+         "plan": string("plan.json from plan_review."), "research": RESEARCH_ARG,
+         "window": {"type": "integer", "minimum": 0, "description": "Lines searched around each change (default 20)."}}},
+     "outputSchema": {"type": "object", "required": ["protocols", "unread"], "properties": {
+         "protocols": {"type": "array"}, "unread": {"type": "array"}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+    {"name": "resolve_apis", "title": "Find documentation for external calls",
+     "description": "For every external call in the plan, list the saved documentation sections that name it, "
+                    "and the names no saved source covers yet. Fetch an official page for each unresolved name.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["plan"], "properties": {
+         "plan": string("plan.json from plan_review."), "research": RESEARCH_ARG}},
+     "outputSchema": {"type": "object", "required": ["resolved", "unresolved"], "properties": {
+         "resolved": {"type": "object"}, "unresolved": {"type": "array", "items": {"type": "string"}},
+         "calls": {"type": "object"}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+    {"name": "fetch_docs", "title": "Save a documentation page",
+     "description": "Save one official documentation or specification page into the research store with the "
+                    "context management skill's study script, and return the saved source files.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["url", "field"], "properties": {
+         "url": string("The official page to save.", format="uri"),
+         "field": string("Store field such as computer_science/operating_systems."),
+         "name": string("Folder name for the page."), "research": RESEARCH_ARG}},
+     "outputSchema": {"type": "object", "required": ["exit", "sources"], "properties": {
+         "exit": {"type": "integer"}, "sources": {"type": "array", "items": {"type": "string"}},
+         "output": {"type": "string"}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}},
+    {"name": "read_sections", "title": "Read a saved page by section",
+     "description": "Split a saved source into sections. Without section or contains, list the section ids and "
+                    "titles; with section, return that section's text; with contains, return every section "
+                    "that names that word. Verdicts cite a source and one of these section ids.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["source"], "properties": {
+         "source": string("Saved source file, relative to the research store."),
+         "section": string("A section id to return in full."),
+         "contains": string("Return the sections that name this word."), "research": RESEARCH_ARG}},
+     "outputSchema": {"type": "object", "required": ["source", "sections"], "properties": {
+         "source": {"type": "string"}, "sections": {"type": "array", "items": {"type": "object"}}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+    {"name": "check_coverage", "title": "Check a review report",
+     "description": "Check report.json against its plan: every planned file reviewed or skipped, a note for "
+                    "each rule page, a cited verdict for each external call, dispositions for risk signals "
+                    "and valid findings. Publishes no history.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["plan", "report", "repo"],
+                     "properties": {"plan": string("plan.json"), "report": string("report.json"),
+                                    "repo": string("The reviewed repository."),
+                                    "previous": string("Same previous result given to plan_review."),
+                                    "research": RESEARCH_ARG}},
+     "outputSchema": {"type": "object", "required": ["ok"], "properties": {
+         "ok": {"type": "boolean"}, "complete": {"type": "boolean"}, "problems": {"type": "array"},
+         "expected_summary": {"type": "object"}, "error": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+]
+BY_NAME = {tool["name"]: tool for tool in TOOLS}
+
+
+class RpcError(Exception):
+    def __init__(self, code, message, data=None):
+        super().__init__(message)
+        self.code, self.message, self.data = code, message, data
+
+
+class ToolError(Exception):
+    """A failure the model can act on; returned as a tool result with isError set."""
+
+
+def log(text):
+    print(f"cauldron-mcp: {text}", file=sys.stderr, flush=True)
+
+
+def check_arguments(schema, arguments):
+    """The schema checks these tools need: an object, required keys, no unknown keys, types, enums, minimums."""
+    if not isinstance(arguments, dict):
+        raise ToolError("arguments must be an object")
+    for key in schema.get("required", []):
+        if key not in arguments:
+            raise ToolError(f"missing argument: {key}")
+    types = {"string": str, "boolean": bool, "array": list, "object": dict}
+    for key, value in arguments.items():
+        spec = schema["properties"].get(key)
+        if spec is None:
+            raise ToolError(f"unknown argument: {key}")
+        kind = spec["type"]
+        if kind == "integer":
+            if type(value) is not int:
+                raise ToolError(f"{key} must be an integer")
+            if value < spec.get("minimum", value):
+                raise ToolError(f"{key} must be at least {spec['minimum']}")
+        elif not isinstance(value, types[kind]) or (kind != "boolean" and isinstance(value, bool)):
+            raise ToolError(f"{key} must be a {kind}")
+        if kind == "array" and not all(isinstance(v, str) for v in value):
+            raise ToolError(f"{key} must hold strings")
+        if "enum" in spec and value not in spec["enum"]:
+            raise ToolError(f"{key} must be one of {spec['enum']}")
+        if kind == "string" and any(c in value for c in "\0\r\n"):
+            raise ToolError(f"{key} holds a control character")
+
+
+def run_main(function, argv):
+    """Run a script's main() with its output captured; return (exit code, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = function(argv)
+        except SystemExit as error:
+            code = error.code if isinstance(error.code, int) else 2
+    return code, out.getvalue(), err.getvalue()
+
+
+def store_path(arguments) -> Path:
+    value = arguments.get("research") or os.environ.get("RESEARCH")
+    if not value:
+        raise ToolError("no research store: pass research or set RESEARCH")
+    path = Path(value)
+    if not path.is_dir():
+        raise ToolError(f"research store not found: {path}")
+    return path
+
+
+def load_plan(path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ToolError(f"cannot read plan: {error}") from None
+
+
+def plan_review(a):
+    argv = ["--repo", a["repo"], "--out", a["out"], "--mode", a.get("mode", "workspace")]
+    for key, flag in (("from", "--from"), ("to", "--to"), ("commit", "--commit"), ("previous", "--previous")):
+        if key in a:
+            argv += [flag, a[key]]
+    for glob in a.get("exclude", []):
+        argv += ["--exclude", glob]
+    if a.get("include_tests"):
+        argv.append("--include-tests")
+    if "group_size" in a:
+        argv += ["--group-size", str(a["group_size"])]
+    code, _, err = run_main(review_plan.main, argv)
+    if code != 0:
+        raise ToolError(err.strip() or f"review_plan exited {code}")
+    plan = load_plan(a["out"])
+    files = [{"path": f["path"], "status": f["status"], "pages": f.get("pages", []),
+              "changed": f.get("changed", []), "apis": [x["symbol"] for x in f.get("apis", [])]}
+             for f in plan["files"]]
+    return {"plan": str(Path(a["out"]).resolve()), "plan_id": plan["plan_id"], "files": files,
+            "excluded": len(plan.get("excluded", [])), "groups": plan.get("groups", [])}
+
+
+def scan_protocols(a):
+    argv = ["--plan", a["plan"], "--research", str(store_path(a))]
+    if "window" in a:
+        argv += ["--window", str(a["window"])]
+    code, out, err = run_main(protocol_scan.main, argv)
+    if code != 0:
+        raise ToolError(err.strip() or f"protocol_scan exited {code}")
+    return json.loads(out)
+
+
+def resolve_apis(a):
+    plan = load_plan(a["plan"])
+    calls = {}
+    for item in plan.get("files", []):
+        for api in item.get("apis", []):
+            calls.setdefault(api["symbol"], []).append(f"{item['path']}:{','.join(map(str, api['lines']))}")
+    result = api_contracts.resolve(sorted(calls), store_path(a)) if calls else {"resolved": {}, "unresolved": []}
+    return {**result, "calls": calls}
+
+
+def fetch_docs(a):
+    store = store_path(a)
+    skills = os.environ.get("DEVSKILLS")
+    script = Path(skills) / STUDY_FETCH if skills else None
+    if script is None or not script.is_file():
+        raise ToolError("study_fetch.py not found: set DEVSKILLS to the skills folder holding context-management-with-markdown")
+    before = {p for p in store.rglob("*") if p.is_file()}
+    command = [sys.executable, "-X", "utf8", "-I", "-B", str(script), "--out-dir", str(store),
+               "--kind", "documentation", "--field", a["field"]]
+    if "name" in a:
+        command += ["--name", a["name"]]
+    command.append(a["url"])
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                              stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(f"study_fetch did not finish: {error}") from None
+    root = store.resolve()
+    readable = set(api_contracts.saved_sources(store))
+    new = sorted(p.resolve().relative_to(root).as_posix() for p in readable - before)
+    output = (done.stdout + done.stderr)[-4000:]
+    if done.returncode != 0:
+        raise ToolError(f"study_fetch exited {done.returncode}: {output}")
+    return {"exit": done.returncode, "sources": new, "output": output}
+
+
+def read_sections(a):
+    store = store_path(a)
+    try:
+        sections = api_contracts.section_list(store, a["source"])
+    except (OSError, ValueError) as error:
+        raise ToolError(str(error)) from None
+    if "section" in a:
+        chosen = [s for s in sections if s["id"] == a["section"]]
+        if not chosen:
+            raise ToolError(f"no section {a['section']!r}; call without section to list them")
+    elif "contains" in a:
+        chosen = [s for s in sections if api_contracts.names_word(s["title"] + " " + s["text"], a["contains"])]
+    else:
+        chosen = [{"id": s["id"], "title": s["title"], "chars": len(s["text"])} for s in sections]
+    return {"source": a["source"], "sections": chosen}
+
+
+def check_coverage(a):
+    argv = ["--plan", a["plan"], "--report", a["report"], "--repo", a["repo"], "--check-only",
+            "--research", str(store_path(a))]
+    if "previous" in a:
+        argv += ["--previous", a["previous"]]
+    code, out, err = run_main(review_coverage.main, argv)
+    try:
+        result = json.loads(out)
+    except ValueError:
+        raise ToolError(err.strip() or f"review_coverage exited {code}") from None
+    return {key: result[key] for key in ("ok", "complete", "problems", "expected_summary", "error") if key in result}
+
+
+HANDLERS = {"plan_review": plan_review, "scan_protocols": scan_protocols, "resolve_apis": resolve_apis,
+            "fetch_docs": fetch_docs, "read_sections": read_sections, "check_coverage": check_coverage}
+
+
+def check_meta(params):
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    if not isinstance(meta, dict) or not isinstance(meta.get("io.modelcontextprotocol/protocolVersion"), str):
+        raise RpcError(-32602, "Invalid params: _meta must carry io.modelcontextprotocol/protocolVersion")
+    version = meta["io.modelcontextprotocol/protocolVersion"]
+    if version not in SUPPORTED:
+        raise RpcError(-32022, "Unsupported protocol version", {"supported": SUPPORTED, "requested": version})
+    if not isinstance(meta.get("io.modelcontextprotocol/clientCapabilities"), dict):
+        raise RpcError(-32602, "Invalid params: _meta must carry io.modelcontextprotocol/clientCapabilities")
+
+
+def handle(method, params):
+    if method == "initialize":
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        raise RpcError(-32022, f"Unsupported protocol version; this server supports {', '.join(SUPPORTED)} "
+                               "without an initialize handshake",
+                       {"supported": SUPPORTED, "requested": requested if isinstance(requested, str) else ""})
+    if method not in ("server/discover", "tools/list", "tools/call"):
+        raise RpcError(-32601, f"Method not found: {method}")
+    check_meta(params)
+    if method == "server/discover":
+        return {"resultType": "complete", "supportedVersions": SUPPORTED, "capabilities": {"tools": {}},
+                "instructions": INSTRUCTIONS, "_meta": {"io.modelcontextprotocol/serverInfo": SERVER}, **TTL}
+    if method == "tools/list":
+        if "cursor" in params:
+            raise RpcError(-32602, "Invalid params: unknown cursor")
+        return {"resultType": "complete", "tools": TOOLS, **TTL}
+    name = params.get("name")
+    if name not in BY_NAME:
+        raise RpcError(-32602, f"Invalid params: unknown tool {name!r}")
+    arguments = params.get("arguments", {})
+    try:
+        check_arguments(BY_NAME[name]["inputSchema"], arguments)
+        with contextlib.redirect_stdout(sys.stderr):
+            result = HANDLERS[name](arguments)
+    except ToolError as error:
+        return {"resultType": "complete", "isError": True, "content": [{"type": "text", "text": str(error)}]}
+    except Exception as error:  # a tool fault must not end the server
+        log(f"{name} failed: {error!r}")
+        return {"resultType": "complete", "isError": True,
+                "content": [{"type": "text", "text": f"{name} failed: {type(error).__name__}: {error}"}]}
+    return {"resultType": "complete", "isError": False, "structuredContent": result,
+            "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
+
+
+def respond(message) -> dict | None:
+    """The response to one parsed message, or None for a notification."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+        ident = message.get("id") if isinstance(message, dict) else None
+        return {"jsonrpc": "2.0", "id": ident if type(ident) in (str, int) else None,
+                "error": {"code": -32600, "message": "Invalid Request"}}
+    if "id" not in message:
+        return None
+    ident = message["id"]
+    if type(ident) not in (str, int):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: id must be a string or integer"}}
+    params = message.get("params", {})
+    if not isinstance(params, dict):
+        return {"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": "Invalid params"}}
+    try:
+        return {"jsonrpc": "2.0", "id": ident, "result": handle(message["method"], params)}
+    except RpcError as error:
+        body = {"code": error.code, "message": error.message}
+        if error.data is not None:
+            body["data"] = error.data
+        return {"jsonrpc": "2.0", "id": ident, "error": body}
+
+
+def serve(stdin, stdout) -> None:
+    for raw in stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        else:
+            reply = respond(message)
+        if reply is not None:
+            stdout.write(json.dumps(reply, ensure_ascii=False, separators=(",", ":")) + "\n")
+            stdout.flush()
+
+
+def main() -> int:
+    stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace", newline="\n")
+    stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n", write_through=True)
+    serve(stdin, stdout)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

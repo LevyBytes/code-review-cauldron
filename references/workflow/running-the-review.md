@@ -1,6 +1,6 @@
 # Running the review
 
-When the plan's files talk to a protocol, device standard or platform API, scan the plan and fetch the missing specifications first, as [protocol knowledge](protocol-knowledge.md) says.
+When the plan's files talk to a protocol, device standard or platform API, scan the plan and fetch the missing specifications first, as [protocol knowledge](protocol-knowledge.md) says. Do the same for every external call the plan lists under a file's `apis`: platform and library behavior is read from saved documentation, never recalled. The [MCP server](mcp-server.md) offers these steps as tools.
 
 Review each group in one pass, giving every file in it its own review with its rule pages open, then fact-check the findings and trace any behavior change.
 
@@ -12,7 +12,8 @@ Review each group in one pass, giving every file in it its own review with its r
 4. Go over each changed function once for each of the [review lanes](../review-method/review-lanes.md), bugs, security and performance, with the questions in [tracing a file](../review-method/tracing-a-file.md), and check its callers, contracts and tests as [callers and tests](../review-method/callers-and-tests.md) says.
 5. Hold the findings to [Open Code Review's file review prompt](../open-code-review-guidance/review-task.md), [PR-Agent's reviewer instructions](../pr-agent-guidance/reviewer-instructions.md) and Step 4 of [Open Code Review's delegation steps](../open-code-review-guidance/delegation-review-and-report.md).
 6. Record each finding in `report.json` with the fields [the report](report-format.md) lists, written, rated and given its 0 to 10 `confidence` as [writing findings](../review-method/writing-findings.md) says; `confidence` is the field that [PR-Agent's issue fields](../pr-agent-guidance/reviewer-issue-fields.md) define.
-7. Mark the file `reviewed`, or `skipped` with a concrete reason.
+7. Mark the file `reviewed`, with a `checked` note for every page in its plan `pages`, or `skipped` with a concrete reason. Each note says what that page's checks found or ruled out in this file, with lines, such as "the loader at :88 blocks saves after a failed read; no buffer is shared across records"; a page whose checks do not apply says why. Add a note for each cross-cutting page you opened as well. The coverage checker refuses a reviewed file with a planned page and no note.
+8. Give each name in the file's plan `apis` a verdict citing the saved section it was checked against, as [the report](report-format.md) shows. The checker refuses a reviewed file with a call left out.
 
 In tree mode there is no diff, so review each whole file under [Open Code Review's whole-file scan prompts](../open-code-review-guidance/scan-mode.md) instead: its plan task, main task, deduplication of a batch's findings and closing project summary.
 

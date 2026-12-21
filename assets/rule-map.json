@@ -2,7 +2,8 @@
  "schema_version": 1,
  "matching": "Globs over repository-relative paths with / separators, compared case-insensitively; the first matching rule wins. A rule with first_line_prefixes matches only when the file's first non-blank line starts with one of them.",
  "default": [
-  "references/general-checks.md"
+  "references/general-checks.md",
+  "references/cross-cutting-checks/state-and-data-integrity.md"
  ],
  "rules": [
   {
@@ -58,7 +59,8 @@
     "**/Move.toml"
    ],
    "pages": [
-    "references/smart-contracts/move-package-manifest.md"
+    "references/smart-contracts/move-package-manifest.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -66,7 +68,8 @@
     "**/*.move"
    ],
    "pages": [
-    "references/smart-contracts/move.md"
+    "references/smart-contracts/move.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -115,7 +118,8 @@
    ],
    "pages": [
     "references/application-languages/java.md",
-    "references/language-traps/java.md"
+    "references/language-traps/java.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -124,7 +128,8 @@
    ],
    "pages": [
     "references/application-languages/go.md",
-    "references/language-traps/go.md"
+    "references/language-traps/go.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -188,7 +193,8 @@
     "**/*.ets"
    ],
    "pages": [
-    "references/mobile-languages/arkts.md"
+    "references/mobile-languages/arkts.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -205,7 +211,8 @@
    ],
    "pages": [
     "references/application-languages/javascript-and-typescript.md",
-    "references/language-traps/javascript-and-typescript.md"
+    "references/language-traps/javascript-and-typescript.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -214,7 +221,8 @@
    ],
    "pages": [
     "references/application-languages/kotlin-null-safety-and-collections.md",
-    "references/application-languages/kotlin-coroutines-design-and-interop.md"
+    "references/application-languages/kotlin-coroutines-design-and-interop.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -223,7 +231,8 @@
    ],
    "pages": [
     "references/functional-languages/scala-options-collections-and-futures.md",
-    "references/functional-languages/scala-equality-errors-and-boundaries.md"
+    "references/functional-languages/scala-equality-errors-and-boundaries.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -231,7 +240,8 @@
     "**/*.{fs,fsi,fsx}"
    ],
    "pages": [
-    "references/functional-languages/fsharp.md"
+    "references/functional-languages/fsharp.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -239,7 +249,8 @@
     "**/*.cs"
    ],
    "pages": [
-    "references/application-languages/csharp.md"
+    "references/application-languages/csharp.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -247,7 +258,8 @@
     "**/*.rs"
    ],
    "pages": [
-    "references/systems-languages/rust.md"
+    "references/systems-languages/rust.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -255,7 +267,8 @@
     "**/*.{cpp,cc,cxx,hpp,hxx}"
    ],
    "pages": [
-    "references/systems-languages/cpp.md"
+    "references/systems-languages/cpp.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -263,7 +276,8 @@
     "**/*.c"
    ],
    "pages": [
-    "references/systems-languages/c.md"
+    "references/systems-languages/c.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -271,7 +285,8 @@
     "**/*.{cu,cuh,hip}"
    ],
    "pages": [
-    "references/systems-languages/cuda-and-hip.md"
+    "references/systems-languages/cuda-and-hip.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -280,7 +295,8 @@
    ],
    "pages": [
     "references/application-languages/python.md",
-    "references/language-traps/python.md"
+    "references/language-traps/python.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -290,7 +306,8 @@
    ],
    "pages": [
     "references/application-languages/ruby.md",
-    "references/language-traps/ruby.md"
+    "references/language-traps/ruby.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -298,7 +315,8 @@
     "**/*.{php,phtml}"
    ],
    "pages": [
-    "references/application-languages/php.md"
+    "references/application-languages/php.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -346,7 +364,8 @@
     "**/*.jl"
    ],
    "pages": [
-    "references/scientific-languages/julia.md"
+    "references/scientific-languages/julia.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -354,7 +373,8 @@
     "**/*.{r,rmd}"
    ],
    "pages": [
-    "references/scientific-languages/r.md"
+    "references/scientific-languages/r.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -394,7 +414,8 @@
     "**/*.{hs,lhs}"
    ],
    "pages": [
-    "references/functional-languages/haskell.md"
+    "references/functional-languages/haskell.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -402,7 +423,8 @@
     "**/*.{nim,nims,nimble}"
    ],
    "pages": [
-    "references/systems-languages/nim.md"
+    "references/systems-languages/nim.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -411,7 +433,8 @@
    ],
    "pages": [
     "references/mobile-languages/swift-language-and-swiftui.md",
-    "references/mobile-languages/swift-data-networking-and-security.md"
+    "references/mobile-languages/swift-data-networking-and-security.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -422,7 +445,8 @@
     "references/shell-scripting/nushell-security.md",
     "references/shell-scripting/nushell-correctness.md",
     "references/shell-scripting/nushell-style-and-idiom.md",
-    "references/shell-scripting/nushell-performance-and-robustness.md"
+    "references/shell-scripting/nushell-performance-and-robustness.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -430,7 +454,8 @@
     "**/*.elm"
    ],
    "pages": [
-    "references/functional-languages/elm.md"
+    "references/functional-languages/elm.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -446,7 +471,8 @@
     "**/*.{zig,zon}"
    ],
    "pages": [
-    "references/systems-languages/zig.md"
+    "references/systems-languages/zig.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -482,7 +508,8 @@
     "**/{dune,dune-project}"
    ],
    "pages": [
-    "references/functional-languages/ocaml.md"
+    "references/functional-languages/ocaml.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -490,7 +517,8 @@
     "**/*.{v,sv,vh,svh}"
    ],
    "pages": [
-    "references/hardware-description/verilog.md"
+    "references/hardware-description/verilog.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -498,7 +526,8 @@
     "**/*.{vhd,vhdl}"
    ],
    "pages": [
-    "references/hardware-description/vhdl.md"
+    "references/hardware-description/vhdl.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -521,7 +550,8 @@
    ],
    "pages": [
     "references/mobile-languages/objective-c-ownership-and-objects.md",
-    "references/mobile-languages/objective-c-runtime-and-concurrency.md"
+    "references/mobile-languages/objective-c-runtime-and-concurrency.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -530,7 +560,8 @@
    ],
    "pages": [
     "references/scientific-languages/matlab-structure-and-contracts.md",
-    "references/scientific-languages/matlab-arrays-numerics-and-runtime.md"
+    "references/scientific-languages/matlab-arrays-numerics-and-runtime.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -539,7 +570,8 @@
    ],
    "pages": [
     "references/mobile-languages/objective-c-ownership-and-objects.md",
-    "references/mobile-languages/objective-c-runtime-and-concurrency.md"
+    "references/mobile-languages/objective-c-runtime-and-concurrency.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -547,7 +579,8 @@
     "**/*.sol"
    ],
    "pages": [
-    "references/smart-contracts/solidity.md"
+    "references/smart-contracts/solidity.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -555,7 +588,8 @@
     "**/*.{vy,vyi}"
    ],
    "pages": [
-    "references/smart-contracts/vyper.md"
+    "references/smart-contracts/vyper.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -571,7 +605,8 @@
     "**/*.{glsl,vert,frag,comp,hlsl,wgsl,metal}"
    ],
    "pages": [
-    "references/systems-languages/shaders.md"
+    "references/systems-languages/shaders.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -579,7 +614,8 @@
     "**/*.{ps1,psm1,psd1}"
    ],
    "pages": [
-    "references/shell-scripting/powershell.md"
+    "references/shell-scripting/powershell.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
@@ -587,7 +623,8 @@
     "**/*.{clj,cljs,cljc,edn}"
    ],
    "pages": [
-    "references/functional-languages/clojure.md"
+    "references/functional-languages/clojure.md",
+    "references/cross-cutting-checks/state-and-data-integrity.md"
    ]
   },
   {
