@@ -36,6 +36,8 @@ __attribute__ __declspec __has_include __typeof__ elseif
 DEFINE_WORDS = (r"def|function|func|fn|sub|class|struct|enum|union|interface|trait|type|typedef|macro|module|"
                 r"record|object|Function|Filter|proc|let|const|var|val|namespace|impl|protocol|extension")
 METHOD_WORDS = r"public|private|protected|internal|static|virtual|override|async|inline|export|abstract|final"
+CONTROL_WORDS = (r"return|yield|await|throw|raise|if|elif|else|while|for|switch|case|do|print|assert|del|not|and|or|"
+                 r"in|is|goto|new|delete|echo|defer|go|unless|until|when")
 SOURCE_SUFFIXES = (".html", ".htm", ".md", ".markdown", ".txt", ".rst", ".ts", ".h", ".json", ".yaml", ".yml")
 
 
@@ -98,7 +100,15 @@ def definition(name: str) -> re.Pattern[str]:
         rf"\b(?:{DEFINE_WORDS})\s+(?:[\w:.]*[.:])?{n}\b",
         rf"\bfunc\s*\([^)]*\)\s*{n}\s*[\[(]",
         rf"#\s*define\s+{n}\b",
-        rf"^[A-Za-z_][^;=(]*[\s*&:]{n}\s*\([^;]*$",
+        rf"^(?!(?:{CONTROL_WORDS})\b)[A-Za-z_][^;=(]*[\s*&:]{n}\s*\([^;]*$",
+        # A function parameter: def run(callback), function f(a, cb), (cb) => ..., fn f(cb: F).
+        rf"\b(?:def|function|func|fn|sub|lambda)\b[^(]*\([^)]*(?<![\w$.]){n}(?![\w$])[^)]*\)",
+        rf"\(([^()]*(?<![\w$.]){n}(?![\w$])[^()]*)\)\s*=>",
+        rf"\blambda\b[^:]*(?<![\w$.]){n}(?![\w$])[^:]*:",
+        # A name bound by an import from this repository: a relative Python import or a ./ or ../ module.
+        rf"^\s*from\s+\.[\w.]*\s+import\s+.*(?<![\w$.]){n}(?![\w$])",
+        rf"^\s*import\s+.*(?<![\w$.]){n}(?![\w$]).*\bfrom\s+[\"']\.\.?/",
+        rf"^\s*(?:const|let|var)\s*\{{[^}}]*(?<![\w$.]){n}(?![\w$])[^}}]*\}}\s*=\s*require\(\s*[\"']\.\.?/",
         rf"^\s+(?:(?:{METHOD_WORDS})\s+)+[^;=(]*\b{n}\s*\(",
         rf"^\s*(?:async\s+)?{n}\s*\([^)]*\)\s*\{{",
         rf"\btypedef\b.*\b{n}\s*;",
@@ -116,19 +126,24 @@ def defines(line: str, name: str) -> bool:
 def defined(repo: Path, snapshot, names, texts: dict[str, list[str]], git, tracked: bool,
             excludes=(), blocked=lambda path: False) -> set[str]:
     """The names some line in the repository defines: the planned files' own text, then the rest of
-    the snapshot (or the tracked working files) through a read-only git grep. Git never reads a path
+    the snapshot (HEAD for a workspace review) through a read-only git grep of committed blobs, so
+    no working file is opened outside the planner's checked reader. Git never reads a path
     matching an excludes glob, such as a secret path, and rows from a blocked path are dropped."""
     result = {name for name in names for lines in texts.values() for line in lines if defines(line, name)}
     rest = sorted(set(names) - result)
     if not tracked:
         return result
+    if not snapshot:
+        try:
+            snapshot = git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").decode().strip()
+        except Exception:  # noqa: BLE001 - a repository without commits has nothing else to search
+            return result
     for start in range(0, len(rest), 150):
         chunk = rest[start:start + 150]
         args = ["grep", "-z", "-n", "-I", "-w", "-F", "--no-color", "--no-column"]
         for name in chunk:
             args += ["-e", name]
-        if snapshot:
-            args.append(snapshot)
+        args.append(snapshot)
         args += ["--", *(f":(exclude,glob,icase){glob}" for glob in excludes)]
         output = git(repo, *args).decode("utf-8", "replace")
         for row in output.split("\n"):

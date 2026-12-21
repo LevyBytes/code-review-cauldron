@@ -12,15 +12,18 @@ server/discover, tools/list and tools/call, ignores notifications such as notifi
 Each tool runs the matching script's own command line, so the scripts' checks apply unchanged:
 plan_review (review_plan.py), scan_protocols (protocol_scan.py), resolve_apis and read_sections
 (api_contracts.py), fetch_docs (the context management skill's study_fetch.py, found through
-DEVSKILLS) and check_coverage (review_coverage.py, check only). The research store comes from the
+DEVSKILLS), prior_findings (prior_findings.py, which reads a pull request's review threads with gh)
+and check_coverage (review_coverage.py, check only). Every tool but analysis_chain takes an optional
+log file and appends its call there; analysis_chain renders that log as Markdown. The research store comes from the
 call's research argument, else the RESEARCH environment variable.
 
-Only fetch_docs uses the network or writes to the research store; plan_review writes only its out
-file. Git runs read-only, through the planner's allowlist.
+Only fetch_docs and prior_findings use the network, and only fetch_docs writes to the research
+store; plan_review and prior_findings write only their out files, and every tool its log. Git runs read-only, through the planner's allowlist.
 """
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -31,6 +34,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 import api_contracts  # noqa: E402
+import prior_findings  # noqa: E402
 import protocol_scan  # noqa: E402
 import review_coverage  # noqa: E402
 import review_plan  # noqa: E402
@@ -42,7 +46,9 @@ TTL = {"ttlMs": 3_600_000, "cacheScope": "public"}
 INSTRUCTIONS = (
     "Review a change in this order: plan_review; scan_protocols; resolve_apis; for each unresolved name, "
     "find its official documentation page and save it with fetch_docs; read_sections to read what the "
-    "saved pages say; review; then check_coverage until it reports ok. Platform and library behavior is "
+    "saved pages say; review; then check_coverage until it reports ok. To follow up on a pull request's earlier "
+    "review, also call prior_findings after plan_review and give every finding a verdict. Pass the same log file "
+    "to every call and render it with analysis_chain to show how each verdict was reached. Platform and library behavior is "
     "never assumed: every external call in the plan needs a verdict citing a saved section that names it.")
 STUDY_FETCH = Path("context-management-with-markdown/scripts/self_improvement/research/studies/study_fetch.py")
 
@@ -113,6 +119,29 @@ TOOLS = [
      "outputSchema": {"type": "object", "required": ["source", "sections"], "properties": {
          "source": {"type": "string"}, "sections": {"type": "array", "items": {"type": "object"}}}},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+    {"name": "prior_findings", "title": "Place a pull request's earlier findings",
+     "description": "Fetch a pull request's review threads with a read-only GitHub query and, for each finding, "
+                    "whether this change touched its lines before it was made (origin) and whether they changed "
+                    "since (since). Writes prior.json for check_coverage.",
+     "inputSchema": {"type": "object", "additionalProperties": False,
+                     "required": ["plan", "repository", "pull_request", "out"], "properties": {
+         "plan": string("plan.json from plan_review, in range or commit mode."),
+         "repository": string("The GitHub repository as owner/name."),
+         "pull_request": {"type": "integer", "minimum": 1, "description": "The pull request number."},
+         "earlier_pull_requests": {"type": "array", "items": {"type": "integer"},
+                                  "description": "Pull requests this one is stacked on, besides those its description names."},
+         "out": string("Where to write prior.json, outside the reviewed folder.")}},
+     "outputSchema": {"type": "object", "required": ["prior", "findings"], "properties": {
+         "prior": {"type": "string"}, "findings": {"type": "array", "items": {"type": "object"}}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}},
+    {"name": "analysis_chain", "title": "Show the analysis chain",
+     "description": "Render a call log written through the log argument as a collapsible Markdown section listing "
+                    "each tool call, its arguments and what it returned, for a report or a reply.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["log"], "properties": {
+         "log": string("The call log file.")}},
+     "outputSchema": {"type": "object", "required": ["markdown", "calls"], "properties": {
+         "markdown": {"type": "string"}, "calls": {"type": "integer"}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "check_coverage", "title": "Check a review report",
      "description": "Check report.json against its plan: every planned file reviewed or skipped, a note for "
                     "each rule page, a cited verdict for each external call, dispositions for risk signals "
@@ -121,12 +150,17 @@ TOOLS = [
                      "properties": {"plan": string("plan.json"), "report": string("report.json"),
                                     "repo": string("The reviewed repository."),
                                     "previous": string("Same previous result given to plan_review."),
+                                    "prior": string("prior.json from prior_findings."),
                                     "research": RESEARCH_ARG}},
      "outputSchema": {"type": "object", "required": ["ok"], "properties": {
          "ok": {"type": "boolean"}, "complete": {"type": "boolean"}, "problems": {"type": "array"},
          "expected_summary": {"type": "object"}, "error": {"type": "string"}}},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
 ]
+LOG_ARG = string("Append this call to this log file (JSON lines), for analysis_chain.")
+for _tool in TOOLS:
+    if _tool["name"] != "analysis_chain":
+        _tool["inputSchema"]["properties"]["log"] = LOG_ARG
 BY_NAME = {tool["name"]: tool for tool in TOOLS}
 
 
@@ -164,8 +198,11 @@ def check_arguments(schema, arguments):
                 raise ToolError(f"{key} must be at least {spec['minimum']}")
         elif not isinstance(value, types[kind]) or (kind != "boolean" and isinstance(value, bool)):
             raise ToolError(f"{key} must be a {kind}")
-        if kind == "array" and not all(isinstance(v, str) for v in value):
-            raise ToolError(f"{key} must hold strings")
+        if kind == "array":
+            item = spec.get("items", {}).get("type", "string")
+            ok = (lambda v: type(v) is int) if item == "integer" else (lambda v: isinstance(v, str))
+            if not all(ok(v) for v in value):
+                raise ToolError(f"{key} must hold {item}s")
         if "enum" in spec and value not in spec["enum"]:
             raise ToolError(f"{key} must be one of {spec['enum']}")
         if kind == "string" and any(c in value for c in "\0\r\n"):
@@ -291,6 +328,8 @@ def check_coverage(a):
             "--research", str(store_path(a))]
     if "previous" in a:
         argv += ["--previous", a["previous"]]
+    if "prior" in a:
+        argv += ["--prior", a["prior"]]
     code, out, err = run_main(review_coverage.main, argv)
     try:
         result = json.loads(out)
@@ -299,8 +338,61 @@ def check_coverage(a):
     return {key: result[key] for key in ("ok", "complete", "problems", "expected_summary", "error") if key in result}
 
 
+def prior(a):
+    plan = load_plan(a["plan"])
+    if not plan.get("snapshot"):
+        raise ToolError("plan in range or commit mode, so the finding lines can be placed against a fixed head")
+    repo = Path(plan["repo"])
+    out = Path(a["out"])
+    if out.resolve().is_relative_to(repo.resolve()):
+        raise ToolError("write prior.json outside the reviewed folder")
+    base = plan.get("base") or plan.get("parent") or plan.get("merge_base")
+    try:
+        record = prior_findings.fetch(a["repository"], a["pull_request"])
+        prior_findings.provenance(repo, record, base, plan["snapshot"], review_plan.git)
+        earlier = [*record["stacked_on"], *a.get("earlier_pull_requests", [])]
+        prior_findings.attribute(record, repo, review_plan.git, earlier)
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(str(error)) from None
+    record["plan_id"] = plan["plan_id"]
+    out.write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return {"prior": str(out.resolve()), "findings": record["findings"]}
+
+
+def analysis_chain(a):
+    try:
+        calls = [json.loads(line) for line in Path(a["log"]).read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError) as error:
+        raise ToolError(f"cannot read the log: {error}") from None
+    parts = ["<details>", "<summary>Analysis chain</summary>", ""]
+    for number, call in enumerate(calls, 1):
+        state = "failed" if call.get("isError") else "ok"
+        parts += [f"{number}. `{call['tool']}` ({state}, {call['time']})", "",
+                  "   ```json", "   " + json.dumps(call.get("arguments", {}), ensure_ascii=False), "   ```", "",
+                  f"   Returned: {call.get('summary', '')}", ""]
+    parts.append("</details>")
+    return {"markdown": "\n".join(parts), "calls": len(calls)}
+
+
+def record_call(name, arguments, result):
+    """Append one call to the log the arguments name; a log that cannot be written is reported on stderr."""
+    path = arguments.get("log")
+    if not isinstance(path, str) or not path or any(c in path for c in "\0\r\n"):
+        return
+    text = result["content"][0]["text"] if result.get("content") else ""
+    entry = {"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "tool": name,
+             "arguments": {k: v for k, v in arguments.items() if k != "log"},
+             "isError": result.get("isError", False), "summary": text[:600]}
+    try:
+        with open(path, "a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as error:
+        log(f"cannot append to {path}: {error}")
+
+
 HANDLERS = {"plan_review": plan_review, "scan_protocols": scan_protocols, "resolve_apis": resolve_apis,
-            "fetch_docs": fetch_docs, "read_sections": read_sections, "check_coverage": check_coverage}
+            "fetch_docs": fetch_docs, "read_sections": read_sections, "prior_findings": prior,
+            "analysis_chain": analysis_chain, "check_coverage": check_coverage}
 
 
 def check_meta(params):
@@ -331,9 +423,16 @@ def handle(method, params):
             raise RpcError(-32602, "Invalid params: unknown cursor")
         return {"resultType": "complete", "tools": TOOLS, **TTL}
     name = params.get("name")
-    if name not in BY_NAME:
+    if not isinstance(name, str) or name not in BY_NAME:
         raise RpcError(-32602, f"Invalid params: unknown tool {name!r}")
     arguments = params.get("arguments", {})
+    result = call_tool(name, arguments)
+    if isinstance(arguments, dict):
+        record_call(name, arguments, result)
+    return result
+
+
+def call_tool(name, arguments):
     try:
         check_arguments(BY_NAME[name]["inputSchema"], arguments)
         with contextlib.redirect_stdout(sys.stderr):

@@ -45,6 +45,41 @@ class Inventory(unittest.TestCase):
                            ("return helper(a);", "helper")]:
             self.assertFalse(contracts.defines(line, name), line)
 
+    def test_calls_in_statements_are_not_definitions(self):
+        for line in ("return open(path)", "if helper(x) {", "    yield fetch(url)", "else run(task)",
+                     "raise Error(text)", "print(value)"):
+            name = line.split("(")[0].split()[-1]
+            self.assertFalse(contracts.defines(line, name), line)
+        items = [{"path": "a.py", "status": "modified", "changed": [[2, 2]]}]
+        contracts.inventory(items, {"a.py": ["def load(path):", "    return open(path)"]}, False, Path("."), None,
+                            None, False)
+        self.assertEqual(items[0]["apis"], [{"symbol": "open", "lines": [2]}])
+
+    def test_parameters_and_local_imports_are_definitions(self):
+        yes = [("def run(callback):", "callback"), ("function go(a, cb) {", "cb"), ("const f = (cb) => cb()", "cb"),
+               ("fn apply(f: F, x: u8) -> u8 {", "f"), ("from .helpers import execute as run_task", "run_task"),
+               ("from ..pkg.util import (load, save)", "save"), ("import { start as boot } from './boot.js'", "boot"),
+               ("const { parse } = require('../lib/parse')", "parse"), ("handler = lambda event: event", "event")]
+        for line, name in yes:
+            self.assertTrue(contracts.defines(line, name), line)
+        for line, name in [("from os import path", "path"), ("import { readFile } from 'node:fs'", "readFile"),
+                           ("const { join } = require('path')", "join"), ("run(callback)", "callback")]:
+            self.assertFalse(contracts.defines(line, name), line)
+
+    def test_workspace_search_reads_committed_blobs(self):
+        calls = []
+
+        def git(repo, *args):
+            calls.append(args)
+            return b"f" * 40 + b"\n" if args[0] == "rev-parse" else b""
+        contracts.defined(Path("."), None, ["Thing"], {}, git, True)
+        self.assertEqual(calls[0][:3], ("rev-parse", "--verify", "--quiet"))
+        self.assertEqual(calls[1][-2:], ("f" * 40, "--"))
+
+        def no_commits(repo, *args):
+            raise RuntimeError("no HEAD")
+        self.assertEqual(contracts.defined(Path("."), None, ["Thing"], {}, no_commits, True), set())
+
     def test_inventory_drops_names_the_repository_defines(self):
         items = [{"path": "a.c", "status": "modified", "changed": [[2, 2]]}]
         texts = {"a.c": ["static int helper(int a)", "helper(MoveFileExW(x));"]}

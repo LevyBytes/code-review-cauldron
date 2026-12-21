@@ -213,7 +213,7 @@ For a focused review, try one of these questions.
 
 | Area | Pages | Covers |
 | --- | --- | --- |
-| Workflow | 7 | [Preparing a review](references/workflow/preparing-a-review.md), [running the review](references/workflow/running-the-review.md), [protocol knowledge](references/workflow/protocol-knowledge.md), [the MCP server](references/workflow/mcp-server.md), [the report and PR descriptions](references/workflow/report-format.md), [other tasks](references/workflow/other-tasks.md), [adding rule sets](references/workflow/adding-rule-sets.md) |
+| Workflow | 8 | [Preparing a review](references/workflow/preparing-a-review.md), [running the review](references/workflow/running-the-review.md), [protocol knowledge](references/workflow/protocol-knowledge.md), [the MCP server](references/workflow/mcp-server.md), [following up on earlier findings](references/workflow/following-up.md), [the report and PR descriptions](references/workflow/report-format.md), [other tasks](references/workflow/other-tasks.md), [adding rule sets](references/workflow/adding-rule-sets.md) |
 | [Review method](references/review-method/INDEX.md) | 7 | State chains, interleavings, callers and tests, tracing a file, bug, security and performance lanes, verifying findings, writing findings and pending items |
 | [Cross-cutting checks](references/cross-cutting-checks/INDEX.md) | 7 | Change shape, async and concurrency, access control, untrusted input, secrets and cryptography, React and interface, state and data integrity |
 | [Language traps](references/language-traps/INDEX.md) | 5 | Python, JavaScript and TypeScript, Go, Java and Ruby code that looks right and is not |
@@ -243,6 +243,7 @@ For a focused review, try one of these questions.
 | `scripts/review_coverage.py` | Validates file coverage and evidence, reconciles findings and returns a report with local history. Supply `--repo` for version 2 plans. |
 | `scripts/mcp_server.py` | Offers the planner, protocol scan, documentation tools and coverage check as MCP 2026-07-28 tools over stdio, with the Python standard library only. |
 | `scripts/api_contracts.py` | Lists the external calls a change makes, splits saved documentation into sections and checks that each call's verdict cites a section of a page about it. |
+| `scripts/prior_findings.py` | Reads a pull request's review threads with read-only GitHub queries, places each finding's lines with `git blame` and `git diff`, and checks the report's verdict on each. |
 | `scripts/protocol_scan.py` | Finds the protocols and platform APIs a planned change talks to and proposes the official specifications to fetch into the shared research store. Uses no network. |
 | `assets/protocol-signals.json` | Detection signals and official sources for 16 protocols and platform APIs. |
 | `assets/rule-map.json` | 70 path rules that pick the rule pages for a file, including the first-line test that tells Objective-C `.m` files from MATLAB. |

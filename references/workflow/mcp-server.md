@@ -34,6 +34,8 @@ Call them in this order for a review:
 5. `read_sections` lists a saved page's sections, or returns one section, or every section that names a word. Read the sections a verdict will cite.
 6. `check_coverage` checks `report.json` against the plan, without publishing history. Fix each problem it lists and check again until `ok` is true.
 
+To follow up on a pull request's earlier findings, call `prior_findings` after `plan_review` and pass its `prior.json` to `check_coverage`, as [following up](following-up.md) describes. Every tool but `analysis_chain` takes an optional `log` file and appends its call there. `analysis_chain` renders that log as a collapsible Markdown section for a reply or report.
+
 Every result is a complete tool result whose `structuredContent` matches the tool's output schema. A failure the agent can fix, such as a bad argument, an unreadable plan or a fetch that did not finish, comes back as a tool result with `isError` set and the reason in its text.
 
 ## Protocol behavior
@@ -41,4 +43,5 @@ Every result is a complete tool result whose `structuredContent` matches the too
 - There is no `initialize` handshake. Each request names its version in `params._meta["io.modelcontextprotocol/protocolVersion"]` and carries `io.modelcontextprotocol/clientCapabilities`. A request without them gets `-32602`. A version other than `2026-07-28` gets `-32022` with the supported versions in `data.supported`. A legacy `initialize` gets the same error, naming the supported version in its message.
 - `server/discover` returns the supported versions, the `tools` capability, the server's name and version in `_meta`, and usage instructions. It and `tools/list` carry `ttlMs` and `cacheScope: "public"`. `tools/list` returns the tools in the same order every time and does not paginate, so it refuses any `cursor`.
 - Messages are one JSON object per line. Only protocol messages go to standard output. Diagnostics go to standard error, and so does any output a wrapped script prints. Notifications, `notifications/cancelled` among them, get no reply. Calls run one at a time, so a cancelled call has already finished.
-- The server keeps no state between requests and exits when standard input closes.
+- The server keeps no state between requests and exits when standard input closes. A `tools/call` whose `name` is not a known tool's name, or not a string, gets `-32602`.
+- `prior_findings` runs `gh api graphql` with read-only queries, so `gh` must be signed in to read the repository. It never writes to GitHub.

@@ -57,6 +57,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(first["resultType"], "complete")
         names = [tool["name"] for tool in first["tools"]]
         self.assertEqual(names, ["plan_review", "scan_protocols", "resolve_apis", "fetch_docs", "read_sections",
+                                 "prior_findings", "analysis_chain",
                                  "check_coverage"])
         for tool in first["tools"]:
             self.assertRegex(tool["name"], r"^[A-Za-z0-9_.-]{1,128}$")
@@ -66,6 +67,9 @@ class Protocol(unittest.TestCase):
 
     def test_tool_errors(self):
         self.assertEqual(call("tools/call", {"name": "nope"})["error"]["code"], -32602)
+        for bad in (["read_sections"], {"x": 1}, None):
+            self.assertEqual(call("tools/call", {"name": bad})["error"]["code"], -32602)
+        self.assertEqual(call("tools/list")["result"]["resultType"], "complete")
         result = call("tools/call", {"name": "read_sections", "arguments": {"bogus": 1}})["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(result["resultType"], "complete")
@@ -85,6 +89,32 @@ class Protocol(unittest.TestCase):
             self.assertEqual(found["result"]["structuredContent"]["sections"][0]["text"], "Call Open first.")
             escape = call("tools/call", {"name": "read_sections", "arguments": {"source": "../x.md", "research": temp}})
             self.assertTrue(escape["result"]["isError"])
+
+
+    def test_call_log_and_analysis_chain(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "a.md").write_text("# Rules\nCall Open first.\n", encoding="utf-8")
+            log = str(Path(temp) / "calls.jsonl")
+            call("tools/call", {"name": "read_sections", "arguments": {"source": "a.md", "research": temp, "log": log}})
+            call("tools/call", {"name": "read_sections", "arguments": {"source": "zz.md", "research": temp, "log": log}})
+            lines = [json.loads(x) for x in Path(log).read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(x["tool"], x["isError"]) for x in lines], [("read_sections", False), ("read_sections", True)])
+            self.assertNotIn("log", lines[0]["arguments"])
+            chain = call("tools/call", {"name": "analysis_chain", "arguments": {"log": log}})["result"]
+            self.assertEqual(chain["structuredContent"]["calls"], 2)
+            markdown = chain["structuredContent"]["markdown"]
+            self.assertTrue(markdown.startswith("<details>") and markdown.endswith("</details>"))
+            self.assertIn("1. `read_sections` (ok", markdown)
+            self.assertIn("2. `read_sections` (failed", markdown)
+
+    def test_prior_findings_needs_a_fixed_head(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan = Path(temp) / "plan.json"
+            plan.write_text(json.dumps({"plan_id": "p", "repo": temp, "files": []}), encoding="utf-8")
+            result = call("tools/call", {"name": "prior_findings", "arguments": {
+                "plan": str(plan), "repository": "o/r", "pull_request": 1, "out": str(Path(temp) / "p.json")}})
+            self.assertTrue(result["result"]["isError"])
+            self.assertIn("range or commit mode", result["result"]["content"][0]["text"])
 
 
 class Stdio(unittest.TestCase):

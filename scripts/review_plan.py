@@ -34,7 +34,7 @@ import review_risk as risk
 import api_contracts
 RULE_MAP = SKILL / "assets" / "rule-map.json"
 EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
-READ_ONLY_GIT = {"rev-parse", "ls-files", "ls-tree", "diff", "merge-base", "show", "grep"}
+READ_ONLY_GIT = {"rev-parse", "ls-files", "ls-tree", "diff", "merge-base", "show", "grep", "blame", "rev-list"}
 PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
 # A literal new-side file can also match an old directory. With renames off,
 # all descendants of that old directory are deletions, never part of this patch.
@@ -277,6 +277,12 @@ def hunk_delta(patch: bytes, old: list, new: list):
             else:
                 spans.append([new_no, new_no])
             new_no += 1
+    added = {number for side, number, _ in changes if side == "new"}
+    removed = {number for side, number, _ in changes if side == "old"}
+    # The patch is complete only if what it leaves untouched is the same text on both sides.
+    if [line for i, line in enumerate(new, 1) if i not in added] != \
+            [line for i, line in enumerate(old, 1) if i not in removed]:
+        return None
     return changes, spans
 
 
@@ -284,9 +290,9 @@ def git_delta(repo, base, snapshot, record, old, new):
     """Fall back to Git's own zero-context diff of the same two versions when the line comparison is capped."""
     old_path = record.get("old_path", record["path"])
     if snapshot:
-        args = [*PATCH, "-U0", f"{base}:{old_path}", f"{snapshot}:{record['path']}"]
+        args = [*PATCH, "--text", "-U0", f"{base}:{old_path}", f"{snapshot}:{record['path']}"]
     elif old_path == record["path"]:
-        args = [*PATCH, "-U0", base, "--", record["path"]]
+        args = [*PATCH, "--text", "-U0", base, "--", record["path"]]
     else:
         return None
     try:
@@ -517,7 +523,11 @@ def build_plan(repo: Path, options) -> dict:
                 item["base_sha256"] = evidence.digest(before)
                 old_lines = evidence.lines(before)
                 changes, item["changed"], complete = evidence.delta(old_lines, new)
-                if not complete:
+                if not complete and not old_lines:
+                    # An added file: every line is new, with no diff needed.
+                    changes = [("new", number, line) for number, line in enumerate(new, 1)]
+                    item["changed"] = [[1, len(new)]] if new else []
+                elif not complete:
                     fallback = git_delta(repo, base, snapshot, record, old_lines, new)
                     if fallback is None:
                         raise ValueError

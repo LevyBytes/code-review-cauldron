@@ -7,5 +7,6 @@ The [release status](../README.md) identifies which commands are available in th
 
 - [MCP server](../references/workflow/mcp-server.md) explains how `mcp_server.py` offers the planner, protocol scan, documentation tools and checker as MCP tools.
 - [Protocol knowledge](../references/workflow/protocol-knowledge.md) explains how `api_contracts.py` lists external calls and checks the verdicts that cite saved documentation.
+- [Following up](../references/workflow/following-up.md) explains how `prior_findings.py` places a pull request's earlier findings and checks their verdicts.
 
 Keep review plans, evidence and reports outside the repository under review.

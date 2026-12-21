@@ -21,6 +21,23 @@ class LargeFileFallback(unittest.TestCase):
         self.assertIn(("old", 2, "b"), changes)
         self.assertIn(("new", 5, "e"), changes)
 
+    def test_a_patch_that_does_not_rebuild_the_new_text_is_refused(self):
+        # No hunks, as from a filter or a -diff attribute, while the texts differ.
+        self.assertIsNone(review_plan.hunk_delta(b"", ["a", "b"], ["a", "c"]))
+        # A hunk that leaves a different line untouched elsewhere.
+        self.assertIsNone(review_plan.hunk_delta(b"@@ -1 +1 @@\n-a\n+A\n", ["a", "b"], ["A", "c"]))
+        self.assertEqual(review_plan.hunk_delta(b"", ["a"], ["a"]), ([], []))
+
+    def test_fallback_diff_treats_files_as_text(self):
+        calls = []
+        original = review_plan.git
+        review_plan.git = lambda repo, *args: calls.append(args) or b""
+        try:
+            review_plan.git_delta(Path("."), "a" * 40, None, {"path": "big.c"}, ["a"], ["a"])
+        finally:
+            review_plan.git = original
+        self.assertIn("--text", calls[0])
+
     def test_a_line_that_disagrees_with_the_read_bytes_is_refused(self):
         self.assertIsNone(review_plan.hunk_delta(b"@@ -1 +1 @@\n-x\n+y\n", ["a"], ["y"]))
 

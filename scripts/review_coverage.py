@@ -24,6 +24,7 @@ import review_history
 import review_merge
 import review_evidence as evidence
 import api_contracts
+import prior_findings
 
 CATEGORIES = {"bug", "security", "performance", "maintainability", "test", "style", "documentation", "other"}
 SEVERITIES = {"critical", "high", "medium", "low"}
@@ -110,7 +111,7 @@ def check(plan: dict, report: dict) -> tuple[list[dict], dict]:
     return problems, expected
 
 
-def validate(plan, report, repo, previous, store=None):
+def validate(plan, report, repo, previous, store=None, prior=None):
     for record in (plan, report):
         version = record.get("schema_version", 1)
         if type(version) is not int or version not in (1, 2):
@@ -145,6 +146,8 @@ def validate(plan, report, repo, previous, store=None):
             return None
         return lines[number - 1] if 1 <= number <= len(lines) else None
     api_contracts.check(plan, merged, store, read_line, add)
+    if prior is not None:
+        prior_findings.check(plan, prior, merged, add)
     required = {s["id"] for row in plan["risk_inventory"] for s in row["signals"]}
     seen = set()
     for entry in merged.get("dispositions", []):
@@ -213,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help="original repository, required for version 2")
     parser.add_argument("--previous", help="same coverage result supplied to the planner")
     parser.add_argument("--research", help="research store for cited sections; defaults to RESEARCH")
+    parser.add_argument("--prior", help="prior.json from prior_findings; every finding in it needs a verdict")
     parser.add_argument("--check-only", action="store_true",
                         help="check and reconcile against --previous without publishing a successor")
     try:
@@ -229,7 +233,8 @@ def main(argv: list[str] | None = None) -> int:
             existing = successor_path(options.previous, evidence.digest(previous))
             if existing.exists():
                 raise ValueError(f"History already advanced. Replan with --previous {existing}")
-        result = validate(plan, report, options.repo, previous, options.research)
+        prior = load(options.prior) if options.prior else None
+        result = validate(plan, report, options.repo, previous, options.research, prior)
         if options.previous and not options.check_only and result["ok"] and "history" in result:
             save_successor(options.previous, result)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as error:
