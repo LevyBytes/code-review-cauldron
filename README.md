@@ -207,13 +207,16 @@ For a focused review, try one of these questions.
 | Which findings still hold after checking the surrounding code? | [Checking findings](references/workflow/running-the-review.md) |
 | How should I describe the change and its risks in a pull request? | [Review reports and PR descriptions](references/workflow/report-format.md) |
 
-[Preparing a review](references/workflow/preparing-a-review.md) covers workspace changes, branch comparisons, individual commits and entire folders. The local commands require Python 3.12 or later. Change reviews also require Git.
+[Preparing a review](references/workflow/preparing-a-review.md) covers workspace changes, branch comparisons, individual commits and entire folders. The local commands require Python 3.12 or later. Change reviews also require Git. The same commands run as tools of a [Model Context Protocol server](references/workflow/mcp-server.md) over stdio.
 
 ## What's inside
 
 | Area | Pages | Covers |
 | --- | --- | --- |
-| Workflow | 5 | [Preparing a review](references/workflow/preparing-a-review.md), [running the review](references/workflow/running-the-review.md), [the report and PR descriptions](references/workflow/report-format.md), [other tasks](references/workflow/other-tasks.md), [adding rule sets](references/workflow/adding-rule-sets.md) |
+| Workflow | 8 | [Preparing a review](references/workflow/preparing-a-review.md), [running the review](references/workflow/running-the-review.md), [protocol knowledge](references/workflow/protocol-knowledge.md), [the MCP server](references/workflow/mcp-server.md), [following up on earlier findings](references/workflow/following-up.md), [the report and PR descriptions](references/workflow/report-format.md), [other tasks](references/workflow/other-tasks.md), [adding rule sets](references/workflow/adding-rule-sets.md) |
+| [Review method](references/review-method/INDEX.md) | 7 | State chains, interleavings, callers and tests, tracing a file, bug, security and performance lanes, verifying findings, writing findings and pending items |
+| [Cross-cutting checks](references/cross-cutting-checks/INDEX.md) | 7 | Change shape, async and concurrency, access control, untrusted input, secrets and cryptography, React and interface, state and data integrity |
+| [Language traps](references/language-traps/INDEX.md) | 5 | Python, JavaScript and TypeScript, Go, Java and Ruby code that looks right and is not |
 | [Open Code Review guidance](references/open-code-review-guidance/INDEX.md) | 16 | Its file review, planning, grouping, finding filter, line location, behavior and context compression prompts, scan template, tool definitions and delegation steps |
 | [Open Code Review agent prompts](references/open-code-review-agents/INDEX.md) | 9 | Its agent skills, slash commands, QCA system prompt and connection test |
 | [Open Code Review rule layers](references/open-code-review-rule-layers/INDEX.md) | 9 | How project and user rule files layer, merge, filter and resolve, with recipes |
@@ -238,6 +241,11 @@ For a focused review, try one of these questions.
 | --- | --- |
 | `scripts/review_plan.py` | Groups files and selects review rules. Secret exclusions match known paths only. Credentials in other files can still be read. Add each additional credential path with `--exclude` before planning. |
 | `scripts/review_coverage.py` | Validates file coverage and evidence, reconciles findings and returns a report with local history. Supply `--repo` for version 2 plans. |
+| `scripts/mcp_server.py` | Offers the planner, protocol scan, documentation tools and coverage check as MCP 2026-07-28 tools over stdio, with the Python standard library only. |
+| `scripts/api_contracts.py` | Lists the external calls a change makes, splits saved documentation into sections and checks that each call's verdict cites a section of a page about it. |
+| `scripts/prior_findings.py` | Reads a pull request's review threads with read-only GitHub queries, places each finding's lines with `git blame` and `git diff`, and checks the report's verdict on each. |
+| `scripts/protocol_scan.py` | Finds the protocols and platform APIs a planned change talks to and proposes the official specifications to fetch into the shared research store. Uses no network. |
+| `assets/protocol-signals.json` | Detection signals and official sources for 16 protocols and platform APIs. |
 | `assets/rule-map.json` | 70 path rules that pick the rule pages for a file, including the first-line test that tells Objective-C `.m` files from MATLAB. |
 | `assets/review-exclusions.json` | Secret paths, 136 exclusion patterns in five groups, and 156 reviewable file extensions. |
 | `assets/licenses/` | The MIT License text that PR-Agent's material requires. |
@@ -245,11 +253,11 @@ For a focused review, try one of these questions.
 
 ## When agents load this skill
 
-Use when reviewing code changes, pull requests, commits, branch comparisons or whole folders for defects: picking files with read-only Git, matching each file to its language or format rule pages, planning and grouping the review, judging what to flag, fact-checking findings, tracing behavior changes, and writing a findings report with coverage, a pull request description or a compliance check; also for answering questions about a change and drafting its changelog, docs or labels. Rule pages copy Open Code Review's rules word for word for application, mobile, functional, scientific and systems languages, GPU kernels and shaders, web templates, SQL and schemas, build manifests, infrastructure and CI, shell scripts, smart contracts, hardware description languages and localization files, and the method follows Open Code Review's and PR-Agent's prompts, also copied word for word. Not for running linters or test suites, fixing code without a review, or security testing of live systems.
+Use when reviewing code changes, pull requests, commits, branch comparisons or whole folders for defects: picking files with read-only Git, matching each file to its language or format rule pages, planning and grouping the review, judging what to flag, tracing behavior changes, and writing a findings report with coverage, a pull request description or a compliance check; also for answering questions about a change and drafting its changelog, docs or labels. Rule pages copy Open Code Review's rules word for word for application, mobile, functional, scientific and systems languages, GPU kernels and shaders, web templates, SQL and schemas, build manifests, infrastructure and CI, shell scripts, smart contracts, hardware description languages and localization files, and the method follows Open Code Review's and PR-Agent's copied prompts plus adapted tracing, fact-checking and cross-language checks. Not for running linters or test suites, fixing code without a review, or security testing of live systems.
 
 ## The work behind the references
 
-Longer documents are split at section headings, so 70 source documents yield 79 language and format pages plus [general checks](references/general-checks.md). Five guidance collections preserve the upstream prompts, settings and review procedures. The workflow pages explain how to apply them locally.
+Longer documents are split at section headings, so 70 source documents yield 79 language and format pages plus [general checks](references/general-checks.md). Five guidance collections preserve the upstream prompts, settings and review procedures. The workflow pages explain how to apply them locally. The review method, cross-cutting checks and language traps restate principles from other open source reviewers and from confirmed bot findings in this skill's own words.
 
 [Source provenance](references/source-provenance.md) records the exact revisions, licenses and formatting changes. [NOTICE](NOTICE) credits both projects. Code Review Cauldron is independent of both upstream projects.
 

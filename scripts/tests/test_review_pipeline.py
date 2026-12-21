@@ -44,7 +44,7 @@ class Pipeline(unittest.TestCase):
             return planner.build_plan(self.repo, options)
 
     def report(self, plan):
-        return dict(plan_id=plan["plan_id"], files=[dict(path="app.py", status="M", state="reviewed")], findings=[finding()],
+        return dict(plan_id=plan["plan_id"], files=[dict(path="app.py", status="M", state="reviewed", checked={p: "checked against the change" for f in plan["files"] for p in f.get("pages", [])})], findings=[finding()],
                     summary=dict(total_files=1, reviewed_files=1, skipped_files=0, coverage_rate=1),
                     dispositions=[dict(id=s["id"], state="harmless", evidence="checked consumer")
                                   for r in plan["risk_inventory"] for s in r["signals"]])

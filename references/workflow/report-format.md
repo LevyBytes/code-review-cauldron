@@ -15,19 +15,23 @@ Generate a fresh plan. Copy its `plan_id` into the report when starting the revi
     {"path": "src/big.sql", "status": "added", "state": "skipped", "reason": "diff over 20 MB would not load"}
   ],
   "findings": [
-    {"path": "src/app.py", "start_line": 42, "end_line": 44, "category": "bug", "severity": "high",
+    {"path": "src/app.py", "start_line": 42, "end_line": 44, "category": "bug", "severity": "high", "new": true,
      "id": "app.empty-input", "behavior": "Empty input raises TypeError", "evidence": "The empty branch passes None to len at line 44.",
      "title": "Unchecked None", "content": "Handle empty input before computing length.", "confidence": 8}
   ],
   "dispositions": [{"id":"2.1","state":"unverified","evidence":"SQL unavailable for inspection"}],
+  "pending": [{"path": "src/jobs.py", "line": 88, "concern": "A cancelled job may still write its result", "gap": "Whether cancel() waits for the worker to exit", "needed": "The worker pool's cancel contract"}],
   "summary": {"total_files": 2, "reviewed_files": 1, "skipped_files": 1, "coverage_rate": 0.5}
 }
 ```
 
-- `files` holds every file in the plan exactly once, keyed by path and status, with `state` `reviewed` or `skipped`; a skipped file needs a `reason`.
+- `files` holds every file in the plan exactly once, keyed by path and status, with `state` `reviewed` or `skipped`; a skipped file needs a `reason`. A reviewed file needs `checked`, an object from each page path to a note on what it found or ruled out in that file, covering every page the plan lists for it; the checker reports `unchecked_page` for each one missing or empty.
+- A reviewed file whose plan lists `apis` needs `apis` too: an object from each listed name to its verdict. `conforms` or `finding` cites `source`, a saved file's path in the research store, and `section`, a section id that `read_sections` gives for it, with a `note` on what the section requires and what the code does, such as `{"verdict": "finding", "source": "documentation/computer_science/operating_systems/movefileexw/<id>.page.html", "section": "remarks", "note": "MOVEFILE_REPLACE_EXISTING is not set at :412, so a second save fails"}`. The source must be a page under `documentation/` whose title or summary `Signals:` line names the call, and the section must name it. `internal` instead gives `defined_at`, the `path:line` of a definition the inventory missed. The checker reports `unchecked_api`, `bad_api_verdict`, `bad_api_source`, `source_not_about_api`, `api_not_in_section`, `bad_api_definition` or `no_research_store`.
+- With prior findings from `prior_findings`, `prior` maps each finding's `id` to its verdict: `fixed`, `open`, `inherited`, `inherited_reachable` or `invalid`, with a `note`, `evidence` (a list of the tool calls, lines and sections that decided it) and, for a fix made elsewhere, `fixed_at`. [Following up](following-up.md) says when each applies. The checker reports `unchecked_prior`, `bad_prior_verdict`, `prior_without_evidence`, `prior_not_inherited`, `prior_fix_not_shown` or `prior_mismatch`.
 - A finding's `path`, `content`, `start_line`, `end_line`, `category` and `severity` are the comment fields of Step 5 in [Open Code Review's delegation steps](../open-code-review-guidance/delegation-review-and-report.md), with the same allowed values.
 - `title`, `confidence`, `existing_code` and `improved_code` are `issue_header`, `confidence`, `existing_code` and `improved_code` from [PR-Agent's issue fields](../pr-agent-guidance/reviewer-issue-fields.md). Give `improved_code` only together with `existing_code`.
 - `coverage_rate` is reviewed files divided by total files.
+- `pending` holds concerns that a named gap keeps from being confirmed or ruled out: `path` and `line`, the `concern` (what was seen and what could follow, facts kept apart from inference), the `gap` (for a contract dispute, both sides) and the evidence or decision `needed`. Pending items have no severity, are not findings and do not count toward them. A general limit such as tests not run is not a pending item. The coverage checker does not read this field; with groups, keep it at the top level.
 
 ## Line numbers
 
@@ -65,10 +69,13 @@ Exit 0 means the record was accepted. Inspect `complete` separately for skipped 
 
 ## The Markdown report
 
+- Open with a verdict line, this skill's own and always present: a confidence from 1 to 5 that the change is safe to merge, the impact if it ships as is, and the one finding to fix first, or "no blockers found". A short sequence or flow diagram of that finding's failure may follow it when the failure involves several steps or actors.
+- Show each finding's `scenario` first, then its text, its `verified_by` line and its `fix` block with line ranges, change and test, as [writing findings](../review-method/writing-findings.md) defines them. Mark findings with `new` as New. List findings with `outside_diff` under their own "Outside the diff" heading.
 - Group the findings by severity, report behavior changes and coverage, and fix afterwards only when asked, as Steps 6 and 7 of the delegation steps say. [Running the review](running-the-review.md) covers tracing the behavior changes.
-- Open with the summary fields that [PR-Agent's reviewer settings](../pr-agent-guidance/reviewer-settings.md) turn on by default, as [its review fields](../pr-agent-guidance/reviewer-review-fields.md) define them: `estimated_effort_to_review_[1-5]`, `relevant_tests`, `security_concerns`, and `ticket_compliance_check` when the change has a ticket.
+- Follow it with the summary fields that [PR-Agent's reviewer settings](../pr-agent-guidance/reviewer-settings.md) turn on by default, as [its review fields](../pr-agent-guidance/reviewer-review-fields.md) define them: `estimated_effort_to_review_[1-5]`, `relevant_tests`, `security_concerns`, and `ticket_compliance_check` when the change has a ticket.
 - The settings also turn on `enable_risk_checks`, which PR-Agent computes in code rather than asking a model. Add a Risk checks line naming the changed or renamed files that match the settings' `sensitive_paths`, deleted files, and changes of a risky shape: dropped, altered, truncated or revoked database objects, credential or password assignments, cache flushes and cache decorators, removed functions, removed configuration defaults, and edited prompt files. Leave the line out when nothing matches.
 - The settings leave `score`, `risk_level`, `merge_recommendation`, `review_priority_files`, `failure_modes`, `artifact_findings`, `todo_sections`, `can_be_split` and `contribution_time_cost_estimate` off; add any of them when the owner asks, as the review and [issue fields](../pr-agent-guidance/reviewer-issue-fields.md) define them. [The reviewer input](../pr-agent-guidance/reviewer-input-findings-and-diff.md) says how to carry findings from earlier reviews forward.
+- After the findings, list the pending items under a "Pending confirmation" heading, each with its gap and what would settle it.
 - List each skipped file with its reason, and name excluded files with the planner's reasons when the owner asks.
 
 ## Pull request descriptions

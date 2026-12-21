@@ -1,6 +1,6 @@
 # Source provenance
 
-This skill is an independent work that collects the review rule sets and prompts of two open source projects for coding agents, copied word for word with attribution. It is not a product of either project, and neither endorses it. The skill bundles no program from either project, and using it needs neither installed.
+This skill is an independent work that collects the review rule sets and prompts of two open source projects for coding agents, copied word for word with attribution, and restates principles from five more in its own words. It is not a product of any of these projects, and none endorses it. The skill bundles no program from either project, and using it needs neither installed.
 
 ## Open Code Review
 
@@ -28,6 +28,17 @@ Copied material:
 - under `references/pr-agent-tools/`, unchanged inside fences, the prompts in `pr_agent/settings/` for questions, line questions, changelog updates, documentation, custom labels and their definitions, help, documentation answers and heading ranking;
 - `pr_compliance_checklist.yaml`, unchanged inside a fence, as the compliance checklist page;
 - the generated-code and ignore patterns, merged into `assets/review-exclusions.json`.
+
+## Adapted principles
+
+These sources informed pages written in this skill's own words. No text from them is copied, and none of their code or prompts is bundled.
+
+- [Kodus](https://github.com/kodustech/kodus-ai) (AGPL-3.0, with an enterprise license for its `ee` files): the bug, security and performance lanes, the method of tracing execution and deciding whether a defect is new, the one-problem and what-why-how writing rules, the severity levels, and a verifier that drops a finding only on refutation, in [the review method](review-method/INDEX.md).
+- [Bug Hunter](https://github.com/codexstar69/bug-hunter) (MIT): the cross-file patterns, the keep, drop and pending verdicts with cited evidence, the false-positive classes, and the confidence anchors, in [the review method](review-method/INDEX.md).
+- [code-review-gate](https://github.com/kyy-logs/code-review-gate-skill) (MIT): review by state chains with each path closed as confirmed, ruled out or pending, the interleaving table and examples, the caller, contract and test-quality checks, pending items in the report, and the rule that a contract break is rated high only with its contract cited, in [the review method](review-method/INDEX.md).
+- CodeRabbit, Greptile and Qodo reviews of the skill owner's own pull requests: the defect patterns in [state and data integrity](cross-cutting-checks/state-and-data-integrity.md), drawn from findings that were confirmed and fixed, and the report's verdict line, scenario, verified-by line, fix block, outside-the-diff section and New marks. No review text is copied.
+- [OpenQodex](https://github.com/openqodex/openqodex) (Apache-2.0): the flag-and-suppress review lenses, regrouped by theme in [the cross-cutting checks](cross-cutting-checks/INDEX.md).
+- [Mira](https://github.com/miracodeai/mira) (Apache-2.0): the per-language footgun lists, in [the language traps](language-traps/INDEX.md).
 
 ## How the material was copied
 
