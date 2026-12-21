@@ -12,7 +12,7 @@ After the planner, run the scan on the plan:
 python "<skill>/scripts/protocol_scan.py" --plan "<work folder>/plan.json" --out "<work folder>/protocols.json"
 ```
 
-It searches the changed lines and the 20 lines around them for the signals in [the signal list](../../assets/protocol-signals.json) (API names, constants, message types, URL paths, service types), plus any `Signals:` line in a store summary that names the protocol. For each protocol it finds, `protocols.json` lists the matching lines, the summaries already in the store, and under `fetch` the official sources no stored summary or record cites yet. A file whose bytes changed since the plan is listed under `unread`; plan again. Without `RESEARCH`, give `--research`.
+It searches the changed lines and the 20 lines around them, and the 20 lines around each deleted line in the old version of the file, for the signals in [the signal list](../../assets/protocol-signals.json) (API names, constants, message types, URL paths, service types), plus any `Signals:` line in a store summary that names the protocol. For each protocol it finds, `protocols.json` lists the matching lines, the summaries already in the store, and under `fetch` the official sources no stored summary or record cites yet. A file whose bytes changed since the plan is listed under `unread`; plan again. Without `RESEARCH`, give `--research`.
 
 A protocol the list does not know still counts. When the changed code calls a device, network or platform API, add it by hand: its name, the version the code targets, and its specification or platform documentation.
 

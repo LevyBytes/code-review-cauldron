@@ -1,6 +1,6 @@
 # Verifying findings
 
-Check every finding before it goes in the report. The check asks one thing: is the technical claim true? Whether it is worth reporting was decided when it was found. Remove a finding only when you can refute it; a doubt is not a refutation.
+Check every finding before it goes in the report. The check asks one thing: is the technical claim true? Whether it is worth reporting was decided when it was found. Remove a finding only when you can refute it; a doubt is not a refutation, and a claim you can neither confirm nor refute becomes a pending item, not a kept finding.
 
 ## Check the facts where they are decided
 
@@ -14,9 +14,9 @@ A finding rests on facts the cited lines do not show: what a value can hold, wha
 
 ## Verdicts
 
-- **Keep:** you traced a reachable path from the trigger to the claimed harm, or you could not refute the claim.
+- **Keep:** you traced a reachable path from the trigger to the claimed harm, and checked every fact it depends on.
 - **Drop:** checked evidence, cited by file and line, blocks the path or shows the claim is wrong.
-- **Pending:** neither. When the claim is plausible but a named fact is still open, move it from the findings to the pending items, as [the report](../workflow/report-format.md) shows, with that fact and the check that would settle it.
+- **Pending:** neither. When a fact the claim depends on is still open, move it from the findings to the pending items, as [the report](../workflow/report-format.md) shows, with that fact and the check that would settle it.
 
 ## Grounds to drop
 

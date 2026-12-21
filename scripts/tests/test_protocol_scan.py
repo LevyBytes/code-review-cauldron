@@ -35,7 +35,8 @@ class Scan(unittest.TestCase):
     def test_signal_near_change_proposes_sources(self):
         lines = ["fn a() {}"] * 30 + ["let r = DSM_Entry(x);"] + ["fn b() {}"] * 30
         result = protocol_scan.scan(self.plan("\n".join(lines), [[25, 25]]), PROTOCOLS, self.store, 10)
-        self.assertEqual(result["protocols"][0]["matches"], [{"path": "scan.rs", "line": 31, "signal": "DSM_Entry"}])
+        self.assertEqual(result["protocols"][0]["matches"],
+                         [{"path": "scan.rs", "side": "new", "line": 31, "signal": "DSM_Entry"}])
         self.assertEqual(result["protocols"][0]["fetch"][0]["url"], "https://www.twain.org/specification/")
         self.assertEqual(result["protocols"][0]["fetch"][0]["field"], "computer_science/hardware")
 
@@ -75,6 +76,45 @@ class Scan(unittest.TestCase):
             result = protocol_scan.scan(plan, PROTOCOLS, self.store, 0)
         self.assertEqual(read.call_args.args[1:3], ("a" * 40, "scan.rs"))
         self.assertEqual(result["protocols"][0]["matches"][0]["signal"], "DSM_Entry")
+
+    def test_deletion_only_edit_is_scanned_on_the_old_side(self):
+        from unittest import mock
+        old = "\n".join(["fn a() {}"] * 10 + ["retry_cleanup();", "let r = DSM_Entry(x);"]).encode("utf-8")
+        plan = self.plan("\n".join(["fn a() {}"] * 10 + ["let r = DSM_Entry(x);"]), [])
+        plan["files"][0].update(removed=[[11, 11]], base_sha256=hashlib.sha256(old).hexdigest())
+        plan["base"] = "b" * 40
+        real = protocol_scan.evidence.read
+
+        def read(repo, ref, path, git, protected):
+            return old if ref == "b" * 40 else real(repo, ref, path, git, protected)
+        with mock.patch.object(protocol_scan.evidence, "read", side_effect=read):
+            result = protocol_scan.scan(plan, PROTOCOLS, self.store, 2)
+        self.assertEqual(result["protocols"][0]["matches"][0]["side"], "old")
+        self.assertEqual(result["protocols"][0]["matches"][0]["line"], 12)
+
+    def test_https_address_does_not_make_a_summary_about_http(self):
+        http = [{"name": "HTTP", "aliases": [], "sub_topic": "networks", "signals": [r"\bRetry-After\b"],
+                 "sources": ["https://www.rfc-editor.org/rfc/rfc9110"]}]
+        folder = self.store / "documentation" / "computer_science" / "hardware" / "twain"
+        folder.mkdir(parents=True)
+        (folder / "SUMMARY_twain.md").write_text("Source: https://www.twain.org/\nSignals: DSM_Entry\n", encoding="utf-8")
+        result = protocol_scan.scan(self.plan("let r = DSM_Entry(x);", [[1, 1]]), http, self.store, 0)
+        self.assertEqual(result["protocols"], [])
+
+    def test_unreadable_summary_exits_with_status_2(self):
+        from unittest import mock
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps(self.plan("x", [[1, 1]])), encoding="utf-8")
+        with mock.patch.object(protocol_scan, "store_summaries", side_effect=PermissionError("denied")):
+            code = protocol_scan.main(["--plan", str(plan), "--research", str(self.store)])
+        self.assertEqual(code, 2)
+
+    def test_path_outside_the_repository_is_not_read(self):
+        (self.root / "secret.txt").write_text("DSM_Entry", encoding="utf-8")
+        plan = {"repo": str(self.repo), "mode": "tree", "files": [{"path": "../secret.txt", "status": "modified"}]}
+        result = protocol_scan.scan(plan, PROTOCOLS, self.store, 0)
+        self.assertEqual(result["protocols"], [])
+        self.assertIn("unreadable", result["unread"][0]["reason"])
 
     def test_main_rejects_missing_store(self):
         plan = self.root / "plan.json"
