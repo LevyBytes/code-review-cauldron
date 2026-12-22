@@ -1,4 +1,4 @@
-![Code Review Cauldron](assets/crcauldron.png)
+![Code Review Cauldron](assets/crcauldron.svg)
 
 **Everything goes in the pot.** Code Review Cauldron is a shared collection of code review rules, prompts and lessons from real bugs. When a bug slips through review, you can [share the check that would have caught it](#contributing) so the next reviewer knows what to look for.
 
