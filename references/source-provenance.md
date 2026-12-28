@@ -53,4 +53,4 @@ These sources informed pages written in this skill's own words. No text from the
 
 ## License and marks
 
-The skill is distributed under Apache-2.0; see `LICENSE` and `NOTICE`. Alibaba, Open Code Review, PR-Agent and other names identify their owners and projects; no trademark license or affiliation is claimed.
+The skill is dual-licensed under MIT or Apache-2.0, at the user's option; see `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE`. Alibaba, Open Code Review, PR-Agent and other names identify their owners and projects; no trademark license or affiliation is claimed.
