@@ -2,10 +2,13 @@
 
 Usage:
   python review_plan.py --repo PATH [--mode workspace|range|commit|tree] [--from REF] [--to REF]
-                        [--commit REF] [--exclude GLOB]... [--include-tests] [--group-size N] [--out FILE]
+                        [--commit REF] [--exclude GLOB]... [--include-tests | --skip-tests] [--group-size N]
+                        [--out FILE]
 
 The plan is JSON. Each reviewable file lists the rule pages from assets/rule-map.json; each left-out file
-has a reason from assets/review-exclusions.json. Secret paths are never opened.
+has a reason from assets/review-exclusions.json. Secret paths are never opened. A change's own test files
+are reviewed unless --skip-tests leaves them out; tree mode leaves tests out unless --include-tests. Outside
+tree mode each file lists its changed lines as blocks, and the report explains every block.
 
 Runs only read-only Git operations with optional locks and
 fsmonitor turned off, starts them without a console window, uses no network, and writes only --out or
@@ -31,9 +34,10 @@ import review_evidence as evidence
 import review_history as history
 import review_impact
 import review_risk as risk
+import api_contracts
 RULE_MAP = SKILL / "assets" / "rule-map.json"
 EXCLUSIONS = SKILL / "assets" / "review-exclusions.json"
-READ_ONLY_GIT = {"rev-parse", "ls-files", "ls-tree", "diff", "merge-base", "show"}
+READ_ONLY_GIT = {"rev-parse", "ls-files", "ls-tree", "diff", "merge-base", "show", "grep", "blame", "rev-list"}
 PATCH = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
 # A literal new-side file can also match an old directory. With renames off,
 # all descendants of that old directory are deletions, never part of this patch.
@@ -188,7 +192,7 @@ def git(repo: Path, *args: str, stdin=b"") -> bytes:
         done = subprocess.run(command, input=stdin, capture_output=True, env=env, creationflags=flags, timeout=300, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GitError(f"git {' '.join(args)}: {error}") from error
-    if done.returncode != 0:
+    if done.returncode != 0 and not (args[0] == "grep" and done.returncode == 1 and not done.stderr):
         raise GitError(f"git {' '.join(args)}: {done.stderr.decode('utf-8', 'replace').strip()}")
     return done.stdout
 
@@ -233,6 +237,24 @@ def walk_folder(root: Path, config: dict, options) -> list[dict]:
     return records
 
 
+BLOCK_GAP = 10
+
+
+def blocks(changed: list, removed: list) -> list[str]:
+    """A file's changed lines as review blocks, each "start-end": spans at most BLOCK_GAP lines apart join one
+    block. A change that only removes lines gets blocks from the removed lines of the old file, "old:start-end".
+    The report gives every block a note on its behavior and on what was traced, so no changed code goes
+    unexplained."""
+    spans, prefix = (changed, "") if changed else (removed or [], "old:")
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start - merged[-1][1] <= BLOCK_GAP:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [f"{prefix}{start}-{end}" for start, end in merged]
+
+
 def group_files(paths: list[str], size: int) -> list[list[str]]:
     by_folder: dict[str, list[str]] = {}
     for path in sorted(paths):
@@ -242,6 +264,62 @@ def group_files(paths: list[str], size: int) -> list[list[str]]:
         members = by_folder[folder]
         groups.extend(members[start:start + size] for start in range(0, len(members), size))
     return groups
+
+
+HUNK = re.compile(rb"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def hunk_delta(patch: bytes, old: list, new: list):
+    """Changes and new-side spans from a zero-context patch, or None when any line disagrees with old or new."""
+    changes, spans, old_no, new_no, in_hunk = [], [], 0, 0, False
+    for raw in patch.split(b"\n"):
+        match = HUNK.match(raw)
+        if match:
+            old_no, new_no, in_hunk = int(match.group(1)), int(match.group(2)), True
+            if old_no == 0:
+                old_no = 1
+            if new_no == 0:
+                new_no = 1
+            continue
+        if not in_hunk or not raw or raw.startswith(b"\\"):
+            continue
+        text = raw[1:].decode("utf-8", "replace").rstrip("\r")
+        if raw[:1] == b"-":
+            if old_no > len(old) or old[old_no - 1].rstrip("\r") != text:
+                return None
+            changes.append(("old", old_no, old[old_no - 1]))
+            old_no += 1
+        elif raw[:1] == b"+":
+            if new_no > len(new) or new[new_no - 1].rstrip("\r") != text:
+                return None
+            changes.append(("new", new_no, new[new_no - 1]))
+            if spans and spans[-1][1] == new_no - 1:
+                spans[-1][1] = new_no
+            else:
+                spans.append([new_no, new_no])
+            new_no += 1
+    added = {number for side, number, _ in changes if side == "new"}
+    removed = {number for side, number, _ in changes if side == "old"}
+    # The patch is complete only if what it leaves untouched is the same text on both sides.
+    if [line for i, line in enumerate(new, 1) if i not in added] != \
+            [line for i, line in enumerate(old, 1) if i not in removed]:
+        return None
+    return changes, spans
+
+
+def git_delta(repo, base, snapshot, record, old, new):
+    """Fall back to Git's own zero-context diff of the same two versions when the line comparison is capped."""
+    old_path = record.get("old_path", record["path"])
+    if snapshot:
+        args = [*PATCH, "--text", "-U0", f"{base}:{old_path}", f"{snapshot}:{record['path']}"]
+    elif old_path == record["path"]:
+        args = [*PATCH, "--text", "-U0", base, "--", record["path"]]
+    else:
+        return None
+    try:
+        return hunk_delta(git(repo, *args), old, new)
+    except (GitError, ValueError):
+        return None
 
 
 def empty_tree(repo):
@@ -424,6 +502,7 @@ def build_plan(repo: Path, options) -> dict:
     options.read_head = preview
     patterns, skipped = risk.patterns(options.risk_literal)
     files, excluded = [], []
+    texts = {}
     admitted = []
     for record in sorted(records, key=lambda record: (record["path"], record["status"])):
         if any(protected(record[field]) for field in ("path", "old_path") if field in record):
@@ -454,6 +533,7 @@ def build_plan(repo: Path, options) -> dict:
             if capture is not None:
                 row["worktree_mode"] = item["worktree_mode"]
             new = evidence.lines(data)
+            texts[record["path"]] = new
             digest = evidence.digest(data)
             if observed.get(record["path"], digest) != digest:
                 raise evidence.StaleSource("workspace bytes changed")
@@ -462,9 +542,17 @@ def build_plan(repo: Path, options) -> dict:
                 before = b"" if record["status"] in ("added", "untracked") else read(
                     record.get("old_path", record["path"]), base)
                 item["base_sha256"] = evidence.digest(before)
-                changes, item["changed"], complete = evidence.delta(evidence.lines(before), new)
-                if not complete:
-                    raise ValueError
+                old_lines = evidence.lines(before)
+                changes, item["changed"], complete = evidence.delta(old_lines, new)
+                if not complete and not old_lines:
+                    # An added file: every line is new, with no diff needed.
+                    changes = [("new", number, line) for number, line in enumerate(new, 1)]
+                    item["changed"] = [[1, len(new)]] if new else []
+                elif not complete:
+                    fallback = git_delta(repo, base, snapshot, record, old_lines, new)
+                    if fallback is None:
+                        raise ValueError
+                    changes, item["changed"] = fallback
                 item["removed"] = []
                 for side, number, _ in changes:
                     if side == "old":
@@ -479,11 +567,22 @@ def build_plan(repo: Path, options) -> dict:
         except (ValueError, OSError, RuntimeError):
             risk.signal(row, "unavailable")
     files.sort(key=lambda item: (item["path"], item["status"]))
+    if options.mode != "tree":
+        for item in files:
+            item["blocks"] = blocks(item["changed"], item.get("removed", []))
+    # External calls in the changed lines; the checker wants a cited verdict for each.
+    secret = config["exclusions"]["secret_paths"]
+    never_read = [*secret["patterns"], *(f"**/{n}" for n in secret["env_file_names"]),
+                  *(f"**/{p}*" for p in secret["env_file_prefixes"]),
+                  *(g for item in options.exclude for g in expand_braces(item))]
+    api_contracts.inventory(files, texts, options.mode == "tree", repo, snapshot, git,
+                            snapshot is not None or inside_checkout(repo), never_read, blocked)
     excluded.sort(key=lambda item: (item["path"], item["status"]))
     plan = {"schema_version": 2, "repo": str(repo), **meta, "files": files, "excluded": excluded,
             "snapshot": snapshot, "risk_inventory": inventory, "skipped_patterns": skipped,
             "groups": group_files([item["path"] for item in files], options.group_size),
-            "counts": {"files": len(files), "excluded": len(excluded)}}
+            "counts": {"files": len(files), "excluded": len(excluded)}, "require_checked": True,
+            "require_blocks": options.mode != "tree"}
     paths = [r["path"] for r in admitted]
     plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths,
                                           blocked, read, {item["path"] for item in files if "sha256" in item})
@@ -521,7 +620,10 @@ def parse_args(argv: list[str]):
     parser.add_argument("--to", help="range mode: the target; defaults to HEAD")
     parser.add_argument("--commit", help="commit mode: the commit to review")
     parser.add_argument("--exclude", action="append", default=[], help="extra glob to leave out; repeatable")
-    parser.add_argument("--include-tests", action="store_true", help="review test code and fixtures too")
+    parser.add_argument("--include-tests", action="store_true",
+                        help="tree mode: review test code and fixtures too (a change's own tests are always reviewed)")
+    parser.add_argument("--skip-tests", action="store_true",
+                        help="leave a change's test code and fixtures out of a workspace, range or commit review")
     parser.add_argument("--group-size", type=int, default=10, help="most files per group (default 10)")
     parser.add_argument("--risk-literal", action="append", default=[], help="owner supplied literal substring")
     parser.add_argument("--graph", help="local dependency graph JSON")
@@ -540,6 +642,10 @@ def parse_args(argv: list[str]):
         if value is not None and (not value or value.startswith("-") or any(c in value for c in "\0\r\n")):
             parser.error(f"not a usable Git revision: {value!r}")
     options.exclude = [normalize(item) for item in options.exclude]
+    if options.include_tests and options.skip_tests:
+        parser.error("--include-tests and --skip-tests contradict each other")
+    # A change's tests are part of the change: reviewed unless the caller leaves them out.
+    options.include_tests = options.include_tests or (options.mode != "tree" and not options.skip_tests)
     return options
 
 

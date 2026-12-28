@@ -4,6 +4,7 @@ Both projects ship prompts for more than the review itself. When the owner asks 
 
 | Task | Prompt pages |
 | --- | --- |
+| Settle a pull request's earlier findings: fixed, open, inherited or wrong | [following up](following-up.md) |
 | Answer a question about a change | [instructions](../pr-agent-tools/questions-instructions.md), [input](../pr-agent-tools/questions-input.md) |
 | Answer a question about selected lines | [instructions](../pr-agent-tools/line-questions-instructions.md), [input](../pr-agent-tools/line-questions-input.md) |
 | Update a changelog for a change | [changelog prompt](../pr-agent-tools/changelog.md) |

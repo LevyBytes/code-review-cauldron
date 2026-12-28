@@ -60,7 +60,20 @@ class Classification(unittest.TestCase):
     def test_tests_are_left_out_unless_included(self):
         self.assertEqual(self.verdict("pkg/app_test.go"), ("excluded", "test code or fixture"))
         self.assertEqual(self.verdict("pkg/app_test.go", include_tests=True),
-                         ("review", ["references/application-languages/go.md"]))
+                         ("review", ["references/application-languages/go.md", "references/language-traps/go.md", "references/cross-cutting-checks/state-and-data-integrity.md"]))
+
+    def test_a_change_reviews_its_tests_unless_skipped(self):
+        for mode, extra, expected in (("commit", ["--commit", "HEAD"], True), ("tree", [], False),
+                                      ("workspace", ["--skip-tests"], False), ("tree", ["--include-tests"], True)):
+            options = review_plan.parse_args(["--repo", ".", "--mode", mode, *extra])
+            self.assertEqual(options.include_tests, expected, (mode, extra))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            review_plan.parse_args(["--repo", ".", "--include-tests", "--skip-tests"])
+
+    def test_changed_lines_become_blocks(self):
+        self.assertEqual(review_plan.blocks([[3, 3], [8, 9], [20, 20], [31, 40]], []), ["3-9", "20-20", "31-40"])
+        self.assertEqual(review_plan.blocks([], [[5, 6], [12, 12]]), ["old:5-12"])
+        self.assertEqual(review_plan.blocks([], []), [])
 
     def test_other_exclusion_groups_and_types(self):
         self.assertEqual(self.verdict("web/node_modules/x/index.js")[1], "dependency or vendored code")
@@ -73,14 +86,17 @@ class Classification(unittest.TestCase):
         self.assertEqual(self.verdict("src/a.py", status="deleted")[1], "deleted; the old side is context only")
 
     def test_rule_pages_and_default(self):
-        self.assertEqual(self.verdict("src/main.rs")[1], ["references/systems-languages/rust.md"])
-        self.assertEqual(self.verdict("Gemfile")[1], ["references/application-languages/ruby.md"])
+        self.assertEqual(self.verdict("src/main.rs")[1], ["references/systems-languages/rust.md",
+                                                          "references/cross-cutting-checks/state-and-data-integrity.md"])
+        self.assertEqual(self.verdict("Gemfile")[1], ["references/application-languages/ruby.md",
+                                                      "references/language-traps/ruby.md", "references/cross-cutting-checks/state-and-data-integrity.md"])
         self.assertEqual(self.verdict(".github/workflows/ci.yml")[1], ["references/infrastructure-and-ci/github-workflows.md"])
         self.assertEqual(self.verdict("config/app.yml")[1], ["references/data-and-schemas/yaml.md"])
         self.assertEqual(self.verdict("web/package.json")[1], ["references/build-manifests/package-json.md"])
         self.assertEqual(self.verdict("po/messages.pot")[1], ["references/localization/pot.md"])
-        self.assertEqual(self.verdict("src/util.h")[1], ["references/general-checks.md"])
-        self.assertEqual(len(self.verdict("ios/View.swift")[1]), 2)
+        self.assertEqual(self.verdict("src/util.h")[1], ["references/general-checks.md",
+                                                         "references/cross-cutting-checks/state-and-data-integrity.md"])
+        self.assertEqual(len(self.verdict("ios/View.swift")[1]), 3)
         self.assertEqual(len(self.verdict("tools/defs.bzl")[1]), 3)
 
     def test_m_files_are_told_apart_by_their_first_line(self):
@@ -96,7 +112,8 @@ class Classification(unittest.TestCase):
         for page in mapped:
             self.assertTrue((SKILL / page).is_file(), page)
         not_rules = {"workflow", "open-code-review-guidance", "open-code-review-agents",
-                     "open-code-review-rule-layers", "pr-agent-guidance", "pr-agent-tools"}
+                     "open-code-review-rule-layers", "pr-agent-guidance", "pr-agent-tools",
+                     "review-method", "cross-cutting-checks"}
         areas = [p for p in (SKILL / "references").iterdir() if p.is_dir() and p.name not in not_rules]
         pages = {p.relative_to(SKILL).as_posix() for area in areas for p in area.glob("*.md") if p.name != "INDEX.md"}
         self.assertEqual(sorted(pages - mapped), [])
@@ -257,7 +274,8 @@ class PlanningBoundaries(unittest.TestCase):
         old = "100644" if current == "100755" else "100755"
         tree = old.encode() + b" blob " + oid + b"\ttool.py\0"
         def plan(policy):
-            with patch.object(review_plan, "git") as git:
+            with patch.object(review_plan, "git") as git, \
+                    patch.object(review_plan.api_contracts, "defined", return_value=set()):
                 listing = index_listing(b"H tool.py\0", old.encode())
                 blob = [] if policy == b"false\n" and target.read_bytes() == b"pass\n" else [b"5", b"pass\n"]
                 git.side_effect = [b"\n", b"a"*40, listing, b"core.filemode\0", policy, tree, *blob, listing]

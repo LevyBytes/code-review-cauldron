@@ -23,10 +23,39 @@ import review_plan
 import review_history
 import review_merge
 import review_evidence as evidence
+import api_contracts
+import prior_findings
 
 CATEGORIES = {"bug", "security", "performance", "maintainability", "test", "style", "documentation", "other"}
 SEVERITIES = {"critical", "high", "medium", "low"}
 STATES = {"reviewed", "skipped"}
+
+
+# The questions of references/review-method/tracing-a-file.md and the state-chain paths. A block is attacked,
+# not only described: each tried case puts the block in a concrete state and says what the code then does.
+QUESTIONS = {"data-flow", "edge-values", "repetition", "concurrency", "partial-failure", "signatures", "delegation",
+             "replacements", "error-path", "timeout", "cancellation", "callers"}
+VERDICTS = {"holds", "finding", "pending"}
+MIN_TRIED = 2
+
+
+def untried(tried) -> str | None:
+    """Why a block's tried cases fall short, or None: at least MIN_TRIED cases on distinct questions, each
+    with a concrete case, the outcome the code gives it, and a verdict."""
+    if not isinstance(tried, list) or len(tried) < MIN_TRIED:
+        return f"tried needs at least {MIN_TRIED} concrete cases, each on a different question"
+    asked = set()
+    for case in tried:
+        if not isinstance(case, dict) or case.get("question") not in QUESTIONS:
+            return f"each tried case names a question from {sorted(QUESTIONS)}"
+        if not all(evidence.present(case.get(f)) for f in ("case", "outcome")):
+            return "each tried case gives the concrete case (values, states, order of events) and its outcome"
+        if case.get("verdict") not in VERDICTS:
+            return f"each tried case ends with a verdict: {sorted(VERDICTS)}"
+        asked.add(case["question"])
+    if len(asked) < MIN_TRIED:
+        return f"tried cases cover at least {MIN_TRIED} different questions"
+    return None
 
 
 def is_line(value) -> bool:
@@ -40,6 +69,8 @@ def check(plan: dict, report: dict) -> tuple[list[dict], dict]:
         problems.append({"code": code, "detail": detail})
 
     planned = {(item["path"], item["status"]) for item in plan.get("files", [])}
+    pages = {(item["path"], item["status"]): item.get("pages", []) for item in plan.get("files", [])}
+    blocks = {(item["path"], item["status"]): item.get("blocks", []) for item in plan.get("files", [])}
     seen: dict[tuple[str, str], dict] = {}
     for entry in report.get("files", []):
         status = entry.get("status")
@@ -55,6 +86,23 @@ def check(plan: dict, report: dict) -> tuple[list[dict], dict]:
             add("bad_state", f"{key[0]}: state must be reviewed or skipped, not {state!r}")
         if state == "skipped" and not evidence.present(entry.get("reason")):
             add("skipped_without_reason", f"{key[0]} is skipped without a reason")
+        if state == "reviewed" and plan.get("require_checked") and key in pages:
+            checked = entry.get("checked")
+            notes = checked if isinstance(checked, dict) else {}
+            for page in pages[key]:
+                if not evidence.present(notes.get(page)):
+                    add("unchecked_page", f"{key[0]}: no note on what {page} found or ruled out")
+        if state == "reviewed" and plan.get("require_blocks") and blocks.get(key):
+            explained = entry.get("blocks") if isinstance(entry.get("blocks"), dict) else {}
+            for block in blocks[key]:
+                note = explained.get(block)
+                if not isinstance(note, dict) or not all(evidence.present(note.get(f)) for f in ("behavior", "traced")):
+                    add("unchecked_block", f"{key[0]}: block {block} needs behavior (what it did before and does "
+                        "now) and traced (its enclosing function and the callers or paths through it checked)")
+                    continue
+                problem = untried(note.get("tried"))
+                if problem:
+                    add("untried_block", f"{key[0]}: block {block}: {problem}")
     for path, status in sorted(planned - set(seen)):
         add("missing_file", f"{path} ({status}) from the plan is neither reviewed nor skipped")
 
@@ -102,7 +150,7 @@ def check(plan: dict, report: dict) -> tuple[list[dict], dict]:
     return problems, expected
 
 
-def validate(plan, report, repo, previous):
+def validate(plan, report, repo, previous, store=None, prior=None):
     for record in (plan, report):
         version = record.get("schema_version", 1)
         if type(version) is not int or version not in (1, 2):
@@ -127,6 +175,18 @@ def validate(plan, report, repo, previous):
     merged = review_merge.combine(plan, report, add)
     issues, expected = check(plan, merged)
     problems.extend(issues)
+    store = Path(store) if store else (Path(os.environ["RESEARCH"]) if os.environ.get("RESEARCH") else None)
+    def read_line(path, number):
+        try:
+            data = evidence.read(Path(repo).resolve(), plan.get("snapshot"), path, review_plan.git,
+                                 lambda p: review_plan.protected_path(p, load(review_plan.EXCLUSIONS)))
+            lines = evidence.lines(data)
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return lines[number - 1] if 1 <= number <= len(lines) else None
+    api_contracts.check(plan, merged, store, read_line, add)
+    if prior is not None:
+        prior_findings.check(plan, prior, merged, add)
     required = {s["id"] for row in plan["risk_inventory"] for s in row["signals"]}
     seen = set()
     for entry in merged.get("dispositions", []):
@@ -194,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", required=True, help="report.json written during the review")
     parser.add_argument("--repo", help="original repository, required for version 2")
     parser.add_argument("--previous", help="same coverage result supplied to the planner")
+    parser.add_argument("--research", help="research store for cited sections; defaults to RESEARCH")
+    parser.add_argument("--prior", help="prior.json from prior_findings; every finding in it needs a verdict")
     parser.add_argument("--check-only", action="store_true",
                         help="check and reconcile against --previous without publishing a successor")
     try:
@@ -210,7 +272,8 @@ def main(argv: list[str] | None = None) -> int:
             existing = successor_path(options.previous, evidence.digest(previous))
             if existing.exists():
                 raise ValueError(f"History already advanced. Replan with --previous {existing}")
-        result = validate(plan, report, options.repo, previous)
+        prior = load(options.prior) if options.prior else None
+        result = validate(plan, report, options.repo, previous, options.research, prior)
         if options.previous and not options.check_only and result["ok"] and "history" in result:
             save_successor(options.previous, result)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as error:
