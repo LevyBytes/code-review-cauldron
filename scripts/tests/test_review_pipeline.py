@@ -44,7 +44,12 @@ class Pipeline(unittest.TestCase):
             return planner.build_plan(self.repo, options)
 
     def report(self, plan):
-        return dict(plan_id=plan["plan_id"], files=[dict(path="app.py", status="M", state="reviewed", checked={p: "checked against the change" for f in plan["files"] for p in f.get("pages", [])})], findings=[finding()],
+        tried = [{"question": "edge-values", "case": "an empty value", "outcome": "returns it", "verdict": "holds"},
+                 {"question": "callers", "case": "the one caller passes None", "outcome": "returns None",
+                  "verdict": "holds"}]
+        blocks = {b: {"behavior": "returns the new value", "traced": "main and its one caller", "tried": tried}
+                  for f in plan["files"] if f["path"] == "app.py" for b in f.get("blocks", [])}
+        return dict(plan_id=plan["plan_id"], files=[dict(path="app.py", status="M", state="reviewed", checked={p: "checked against the change" for f in plan["files"] for p in f.get("pages", [])}, blocks=blocks)], findings=[finding()],
                     summary=dict(total_files=1, reviewed_files=1, skipped_files=0, coverage_rate=1),
                     dispositions=[dict(id=s["id"], state="harmless", evidence="checked consumer")
                                   for r in plan["risk_inventory"] for s in r["signals"]])
@@ -308,7 +313,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(history.reuse(plan, state), "equivalent")
         self.assertEqual(history.reuse(plan, dict(state, complete=False)), "incomplete")
         self.assertEqual(history.reuse(plan, dict(state, items={"f": {"state": "open"}})), "unresolved")
-        for opts in (("--include-tests",), ("--context-key", "new")):
+        for opts in (("--skip-tests",), ("--context-key", "new")):
             self.assertEqual(history.reuse(self.plan(*args, *opts), state), "inputs_changed")
         (self.repo / "caller.py").write_text("changed", encoding="utf-8")
         self.assertEqual(history.reuse(self.plan(*args), state), "inputs_changed")

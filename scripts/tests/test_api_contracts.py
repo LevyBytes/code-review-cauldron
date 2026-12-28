@@ -34,6 +34,19 @@ class Inventory(unittest.TestCase):
         found = contracts.calls("a.ps1", ["Get-Item -Path $p | Remove-Item  # Set-Item"], None)
         self.assertEqual(set(found), {"Get-Item", "Remove-Item"})
 
+    def test_python_keywords_are_not_calls_but_c_raise_is(self):
+        lines = ["try:", "    x = fetch(1)", "except (OSError, ValueError):", "    raise KeyError(x)",
+                 "assert (x)", "del (y)"]
+        self.assertEqual(contracts.calls("a.py", lines, None), {"fetch": [2], "KeyError": [4]})
+        self.assertEqual(contracts.calls("a.c", ["raise(SIGINT);"], None), {"raise": [1]})
+
+    def test_rust_keywords_are_not_calls(self):
+        lines = ["let (earlier, documents) = (scanned.get(), output.documents.len());",
+                 "match (read_first, after) {", "let mut x = ref_count(1);"]
+        self.assertEqual(contracts.calls("client.rs", lines, None),
+                         {"get": [1], "len": [1], "ref_count": [3]})
+        self.assertIn("let", contracts.calls("a.js", ["let (a) = f;"], None))
+
     def test_definitions(self):
         yes = [("static int helper(int a)", "helper"), ("def helper(x):", "helper"), ("#define FOO(x) x", "FOO"),
                ("function Get-Thing {", "Get-Thing"), ("func (r *T) Serve(w io.Writer) {", "Serve"),
@@ -112,6 +125,19 @@ class Sections(unittest.TestCase):
         self.assertIn("BOOL MoveFileExW", sections[0]["text"])
         self.assertNotIn("nav", " ".join(s["text"] for s in sections))
 
+    def test_definition_terms_with_ids_are_sections(self):
+        page = ('<main><h2 id="built-in-functions">Built-in functions</h2><p>Always available.</p>'
+                '<dl class="py function"><dt class="sig" id="any">any(iterable, /)<a class="headerlink">¶</a></dt>'
+                '<dd><p>Return True if any element is true.</p></dd></dl>'
+                '<dl><dt id="len">len(s)</dt><dd><p>Return the length.</p></dd></dl>'
+                '<dl><dt>term</dt><dd>A glossary entry without an id.</dd></dl></main>')
+        sections = {s["id"]: s for s in contracts.sections_from_text(page, ".html")}
+        self.assertEqual(list(sections), ["built-in-functions", "any", "len"])
+        self.assertEqual(sections["any"]["title"], "any(iterable, /)¶")
+        self.assertIn("any element is true", sections["any"]["text"])
+        self.assertNotIn("length", sections["any"]["text"])
+        self.assertIn("glossary entry", sections["len"]["text"])
+
     def test_markdown_headings_skip_fences(self):
         text = "intro\n# Rules\nbody\n```\n# not a heading\n```\n## More\nend\n"
         self.assertEqual([s["id"] for s in contracts.sections_from_text(text, ".md")], ["intro", "rules", "more"])
@@ -169,6 +195,26 @@ class Cited(unittest.TestCase):
         resolved = contracts.resolve(["MoveFileExW"], self.store)["resolved"]["MoveFileExW"]
         self.assertEqual(sorted({r["source"] for r in resolved}),
                          ["documentation/os/movefileexw/p.page.html", "documentation/os/titled/t.md"])
+
+    def test_a_plain_word_in_a_title_is_not_documentation(self):
+        wsl = self.store / "documentation" / "software" / "wsl"
+        wsl.mkdir(parents=True)
+        (wsl / "w.md").write_text("# Import any Linux distribution to use with WSL\nUse any tar file.\n",
+                                  encoding="utf-8")
+        source = "documentation/software/wsl/w.md"
+        self.assertFalse(contracts.about(self.store, source, "any"))
+        self.assertEqual(contracts.resolve(["any"], self.store)["unresolved"], ["any"])
+        self.plan["files"][0]["apis"] = [{"symbol": "any", "lines": [4]}]
+        cite = {"verdict": "conforms", "source": source, "section": "import-any-linux-distribution-to-use-with-wsl",
+                "note": "n"}
+        self.assertEqual(self.problems({"any": cite}), ["source_not_about_api"])
+        (wsl / "SUMMARY_w.md").write_text("Signals: any\n", encoding="utf-8")
+        self.assertTrue(contracts.about(self.store, source, "any"))
+        for title, name in (("any(iterable)", "any"), ("dict.get", "get"), ("std::move", "move"),
+                            ("CreateFileW function", "CreateFileW"), ("strcpy_s, wcscpy_s", "wcscpy_s")):
+            self.assertTrue(contracts.titles_code(title, name), title)
+        for title, name in (("How to get started", "get"), ("Path handling", "Path"), ("anything", "any")):
+            self.assertFalse(contracts.titles_code(title, name), title)
 
     def test_internal_needs_a_defining_line(self):
         verdict = {"MoveFileExW": {"verdict": "internal", "defined_at": "lib/w.c:7", "note": "local wrapper"}}

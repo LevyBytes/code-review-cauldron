@@ -1,6 +1,7 @@
 """Synthetic review threads and patches for following up on earlier findings."""
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -53,6 +54,36 @@ class Fetch(unittest.TestCase):
 
     def test_patches_are_read_as_text(self):
         self.assertIn("--text", prior.PATCH)
+
+    def test_claims_drop_bot_markup_but_keep_code(self):
+        body = ('<a href=""><img alt="P1" src="https://x/p1.svg" align="top"></a> **Bad arguments stop the server**\n\n'
+                '<pre>\n<b><i>read_source()</i></b> joins the plan&#x27;s path\n</pre>\n\n'
+                '[Dismiss ↗](https://app.example/d) | [View ↗](https://app.example/v)\n\n'
+                '```java\nList<String> names = load();\n```')
+        text = prior.claim(body)
+        self.assertTrue(text.startswith("**Bad arguments stop the server**"), text)
+        self.assertIn("read_source() joins the plan's path", text)
+        self.assertIn("List<String> names = load();", text)
+        for gone in ("<img", "<a ", "<pre>", "<b>", "Dismiss", "app.example", "\n\n\n"):
+            self.assertNotIn(gone, text)
+
+    def test_markdown_code_is_kept_as_written(self):
+        body = ("The guard `if (x<a && y>b)` skips `Map<a, b>` entries; see &lt;b&gt;.\n\n"
+                "```c\nif (i<a && j>b) { n = p<i> ? 1 : 0; }\n[x](y) | [z](w)\n&amp;\n```\n\n<b>Fix</b> the guard.")
+        text = prior.claim(body)
+        self.assertIn("The guard `if (x<a && y>b)` skips `Map<a, b>` entries; see <b>.", text)
+        self.assertIn("```c\nif (i<a && j>b) { n = p<i> ? 1 : 0; }\n[x](y) | [z](w)\n&amp;\n```", text)
+        self.assertTrue(text.endswith("Fix the guard."), text)
+        self.assertEqual(prior.claim("a \0 b `c`\0000\0"), "a  b `c`0")
+
+    def test_a_long_line_of_links_is_read_in_one_pass(self):
+        links = "  ".join(["[a](b)"] * 400)
+        started = time.perf_counter()
+        self.assertEqual(prior.claim(links + " fixed in the next commit"), links + " fixed in the next commit")
+        self.assertEqual(prior.claim("Real claim.\r\n\r\n" + links + " |\r\n"), "Real claim.")
+        self.assertEqual(prior.claim("Real claim.\n\n[a](b) | [c](d)   [e](f)\n[g](h)"), "Real claim.")
+        self.assertEqual(prior.claim("<a" * 30000), "<a" * (prior.CLAIM_LIMIT // 2))
+        self.assertLess(time.perf_counter() - started, 5)
 
 
 class Placement(unittest.TestCase):

@@ -62,6 +62,19 @@ class Classification(unittest.TestCase):
         self.assertEqual(self.verdict("pkg/app_test.go", include_tests=True),
                          ("review", ["references/application-languages/go.md", "references/language-traps/go.md", "references/cross-cutting-checks/state-and-data-integrity.md"]))
 
+    def test_a_change_reviews_its_tests_unless_skipped(self):
+        for mode, extra, expected in (("commit", ["--commit", "HEAD"], True), ("tree", [], False),
+                                      ("workspace", ["--skip-tests"], False), ("tree", ["--include-tests"], True)):
+            options = review_plan.parse_args(["--repo", ".", "--mode", mode, *extra])
+            self.assertEqual(options.include_tests, expected, (mode, extra))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            review_plan.parse_args(["--repo", ".", "--include-tests", "--skip-tests"])
+
+    def test_changed_lines_become_blocks(self):
+        self.assertEqual(review_plan.blocks([[3, 3], [8, 9], [20, 20], [31, 40]], []), ["3-9", "20-20", "31-40"])
+        self.assertEqual(review_plan.blocks([], [[5, 6], [12, 12]]), ["old:5-12"])
+        self.assertEqual(review_plan.blocks([], []), [])
+
     def test_other_exclusion_groups_and_types(self):
         self.assertEqual(self.verdict("web/node_modules/x/index.js")[1], "dependency or vendored code")
         self.assertEqual(self.verdict("api/user.pb.go")[1], "generated code")

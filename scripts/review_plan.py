@@ -2,10 +2,13 @@
 
 Usage:
   python review_plan.py --repo PATH [--mode workspace|range|commit|tree] [--from REF] [--to REF]
-                        [--commit REF] [--exclude GLOB]... [--include-tests] [--group-size N] [--out FILE]
+                        [--commit REF] [--exclude GLOB]... [--include-tests | --skip-tests] [--group-size N]
+                        [--out FILE]
 
 The plan is JSON. Each reviewable file lists the rule pages from assets/rule-map.json; each left-out file
-has a reason from assets/review-exclusions.json. Secret paths are never opened.
+has a reason from assets/review-exclusions.json. Secret paths are never opened. A change's own test files
+are reviewed unless --skip-tests leaves them out; tree mode leaves tests out unless --include-tests. Outside
+tree mode each file lists its changed lines as blocks, and the report explains every block.
 
 Runs only read-only Git operations with optional locks and
 fsmonitor turned off, starts them without a console window, uses no network, and writes only --out or
@@ -232,6 +235,24 @@ def walk_folder(root: Path, config: dict, options) -> list[dict]:
         for name in sorted(files):
             records.append({"path": f"{relative}/{name}" if relative else name, "status": "existing"})
     return records
+
+
+BLOCK_GAP = 10
+
+
+def blocks(changed: list, removed: list) -> list[str]:
+    """A file's changed lines as review blocks, each "start-end": spans at most BLOCK_GAP lines apart join one
+    block. A change that only removes lines gets blocks from the removed lines of the old file, "old:start-end".
+    The report gives every block a note on its behavior and on what was traced, so no changed code goes
+    unexplained."""
+    spans, prefix = (changed, "") if changed else (removed or [], "old:")
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start - merged[-1][1] <= BLOCK_GAP:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [f"{prefix}{start}-{end}" for start, end in merged]
 
 
 def group_files(paths: list[str], size: int) -> list[list[str]]:
@@ -546,6 +567,9 @@ def build_plan(repo: Path, options) -> dict:
         except (ValueError, OSError, RuntimeError):
             risk.signal(row, "unavailable")
     files.sort(key=lambda item: (item["path"], item["status"]))
+    if options.mode != "tree":
+        for item in files:
+            item["blocks"] = blocks(item["changed"], item.get("removed", []))
     # External calls in the changed lines; the checker wants a cited verdict for each.
     secret = config["exclusions"]["secret_paths"]
     never_read = [*secret["patterns"], *(f"**/{n}" for n in secret["env_file_names"]),
@@ -557,7 +581,8 @@ def build_plan(repo: Path, options) -> dict:
     plan = {"schema_version": 2, "repo": str(repo), **meta, "files": files, "excluded": excluded,
             "snapshot": snapshot, "risk_inventory": inventory, "skipped_patterns": skipped,
             "groups": group_files([item["path"] for item in files], options.group_size),
-            "counts": {"files": len(files), "excluded": len(excluded)}, "require_checked": True}
+            "counts": {"files": len(files), "excluded": len(excluded)}, "require_checked": True,
+            "require_blocks": options.mode != "tree"}
     paths = [r["path"] for r in admitted]
     plan["impact"] = review_impact.impact(options.graph, plan["groups"], paths,
                                           blocked, read, {item["path"] for item in files if "sha256" in item})
@@ -595,7 +620,10 @@ def parse_args(argv: list[str]):
     parser.add_argument("--to", help="range mode: the target; defaults to HEAD")
     parser.add_argument("--commit", help="commit mode: the commit to review")
     parser.add_argument("--exclude", action="append", default=[], help="extra glob to leave out; repeatable")
-    parser.add_argument("--include-tests", action="store_true", help="review test code and fixtures too")
+    parser.add_argument("--include-tests", action="store_true",
+                        help="tree mode: review test code and fixtures too (a change's own tests are always reviewed)")
+    parser.add_argument("--skip-tests", action="store_true",
+                        help="leave a change's test code and fixtures out of a workspace, range or commit review")
     parser.add_argument("--group-size", type=int, default=10, help="most files per group (default 10)")
     parser.add_argument("--risk-literal", action="append", default=[], help="owner supplied literal substring")
     parser.add_argument("--graph", help="local dependency graph JSON")
@@ -614,6 +642,10 @@ def parse_args(argv: list[str]):
         if value is not None and (not value or value.startswith("-") or any(c in value for c in "\0\r\n")):
             parser.error(f"not a usable Git revision: {value!r}")
     options.exclude = [normalize(item) for item in options.exclude]
+    if options.include_tests and options.skip_tests:
+        parser.error("--include-tests and --skip-tests contradict each other")
+    # A change's tests are part of the change: reviewed unless the caller leaves them out.
+    options.include_tests = options.include_tests or (options.mode != "tree" and not options.skip_tests)
     return options
 
 

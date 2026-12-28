@@ -48,7 +48,7 @@ Treat `reuse` as advice. Only consider unchanged or equivalent results after che
 The planner drops these files and records why; [the exclusion list](../../assets/review-exclusions.json) holds every pattern.
 
 - Secret paths: `.env` and `.env.*` files other than `.env.example`, `.env.sample` and `.env.template`; `.ssh/` and `secrets/` folders; private keys and certificates (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`); `.netrc`, `.npmrc`, `.pypirc` and `.dockercfg`. Never open them, not even to confirm what they hold.
-- Test code and fixtures: `*_test.go`, `test_*.py`, `*.spec.ts`, `__tests__/`, `src/test/java/`, Rust `tests/` and `benches/`, snapshots and `testdata/`. Include them with `--include-tests` when the owner asks.
+- Test code and fixtures: `*_test.go`, `test_*.py`, `*.spec.ts`, `__tests__/`, `src/test/java/`, Rust `tests/` and `benches/`, snapshots and `testdata/`. A workspace, range or commit review keeps the change's own test files, since a wrong assertion or a missing case is part of the change; `--skip-tests` leaves them out. A tree review leaves them out unless `--include-tests` is given.
 - Generated code: Protocol Buffers and gRPC output, OpenAPI and Swagger clients, GraphQL codegen, `*.generated.*`, `*_gen.go`.
 - Dependencies and vendored code: `node_modules/`, `vendor/`, `bower_components/`, `Pods/`, `Carthage/`, `site-packages/`.
 - Build output and caches: `dist/`, `target/`, `.next/`, `.nuxt/`, `.gradle/`, `obj/`, `__pycache__/`, `.venv/`, `.terraform/`, coverage reports.

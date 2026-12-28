@@ -27,6 +27,7 @@ import datetime
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -45,8 +46,17 @@ SERVER = {"name": "code-review-cauldron", "version": "1.0.0"}
 TTL = {"ttlMs": 3_600_000, "cacheScope": "public"}
 INSTRUCTIONS = (
     "Review a change in this order: plan_review; scan_protocols; resolve_apis; for each unresolved name, "
-    "find its official documentation page and save it with fetch_docs; read_sections to read what the "
-    "saved pages say; review; then check_coverage until it reports ok. To follow up on a pull request's earlier "
+    "find its official documentation page and save it with fetch_docs, passing in signals the unresolved names "
+    "that page documents, then call resolve_apis again; read_sections to read what the "
+    "saved pages say; review every block plan_review lists: read the whole function around it, say what it did "
+    "before and does now, trace its callers and its error, timeout and cancellation paths, and give it a blocks "
+    "note with behavior, traced and tried in report.json. tried attacks the block: at least two concrete cases on "
+    "different questions (edge-values, repetition, concurrency, partial-failure, error-path, timeout, cancellation, "
+    "data-flow, replacements, callers, signatures, delegation), each with the exact values, settings or order of "
+    "events, what the code then does, and the verdict holds, finding or pending; try the cases most likely to "
+    "break it, such as each mode or enum value the block branches on, a count above and below the expected one, "
+    "and a file or reply that is missing, partial or rejected. A case whose outcome is wrong is a finding; then check_coverage until it reports ok and complete, or the "
+    "report names each item left unverified and why. To follow up on a pull request's earlier "
     "review, also call prior_findings after plan_review and give every finding a verdict. Pass the same log file "
     "to every call and render it with analysis_chain to show how each verdict was reached. Platform and library behavior is "
     "never assumed: every external call in the plan needs a verdict citing a saved section that names it.")
@@ -70,7 +80,9 @@ TOOLS = [
          "to": string("Range mode: the target; defaults to HEAD."),
          "commit": string("Commit mode: the commit to review."),
          "exclude": {"type": "array", "items": {"type": "string"}, "description": "Extra globs to leave out."},
-         "include_tests": {"type": "boolean", "description": "Review test code and fixtures too."},
+         "include_tests": {"type": "boolean", "description": "Tree mode: review test code and fixtures too."},
+         "skip_tests": {"type": "boolean",
+                        "description": "Leave a change's test files out; they are reviewed by default."},
          "group_size": {"type": "integer", "minimum": 1, "description": "Most files per group (default 10)."},
          "previous": string("Prior successful coverage result.")}},
      "outputSchema": {"type": "object", "required": ["plan", "plan_id", "files"], "properties": {
@@ -99,11 +111,16 @@ TOOLS = [
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "fetch_docs", "title": "Save a documentation page",
      "description": "Save one official documentation or specification page into the research store with the "
-                    "context management skill's study script, and return the saved source files.",
+                    "context management skill's study script, and return the saved source file. signals adds "
+                    "the calls the page documents to its summary's Signals line, so resolve_apis and "
+                    "check_coverage count the page as their documentation.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["url", "field"], "properties": {
          "url": string("The official page to save.", format="uri"),
          "field": string("Store field such as computer_science/operating_systems."),
-         "name": string("Folder name for the page."), "research": RESEARCH_ARG}},
+         "name": string("Folder name for a new page whose title gives none; a saved page keeps its folder."),
+         "signals": {"type": "array", "items": {"type": "string"},
+                     "description": "Calls this page documents, such as any or isinstance, for its Signals line."},
+         "research": RESEARCH_ARG}},
      "outputSchema": {"type": "object", "required": ["exit", "sources"], "properties": {
          "exit": {"type": "integer"}, "sources": {"type": "array", "items": {"type": "string"}},
          "output": {"type": "string"}}},
@@ -246,6 +263,8 @@ def plan_review(a):
         argv += ["--exclude", glob]
     if a.get("include_tests"):
         argv.append("--include-tests")
+    if a.get("skip_tests"):
+        argv.append("--skip-tests")
     if "group_size" in a:
         argv += ["--group-size", str(a["group_size"])]
     code, _, err = run_main(review_plan.main, argv)
@@ -253,7 +272,8 @@ def plan_review(a):
         raise ToolError(err.strip() or f"review_plan exited {code}")
     plan = load_plan(a["out"])
     files = [{"path": f["path"], "status": f["status"], "pages": f.get("pages", []),
-              "changed": f.get("changed", []), "apis": [x["symbol"] for x in f.get("apis", [])]}
+              "changed": f.get("changed", []), "blocks": f.get("blocks", []),
+              "apis": [x["symbol"] for x in f.get("apis", [])]}
              for f in plan["files"]]
     return {"plan": str(Path(a["out"]).resolve()), "plan_id": plan["plan_id"], "files": files,
             "excluded": len(plan.get("excluded", [])), "groups": plan.get("groups", [])}
@@ -279,31 +299,69 @@ def resolve_apis(a):
     return {**result, "calls": calls}
 
 
+def study(command):
+    """Run the study script hidden, with no input, and return the finished process."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                              stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(f"study_fetch did not finish: {error}") from None
+
+
 def fetch_docs(a):
     store = store_path(a)
     skills = os.environ.get("DEVSKILLS")
     script = Path(skills) / STUDY_FETCH if skills else None
     if script is None or not script.is_file():
         raise ToolError("study_fetch.py not found: set DEVSKILLS to the skills folder holding context-management-with-markdown")
-    before = {p for p in store.rglob("*") if p.is_file()}
-    command = [sys.executable, "-X", "utf8", "-I", "-B", str(script), "--out-dir", str(store),
-               "--kind", "documentation", "--field", a["field"]]
-    if "name" in a:
-        command += ["--name", a["name"]]
-    command.append(a["url"])
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                              stdin=subprocess.DEVNULL, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ToolError(f"study_fetch did not finish: {error}") from None
-    root = store.resolve()
-    readable = set(api_contracts.saved_sources(store))
-    new = sorted(p.resolve().relative_to(root).as_posix() for p in readable - before)
-    output = (done.stdout + done.stderr)[-4000:]
+    names = a.get("signals", [])
+    bad = [n for n in names if not re.fullmatch(r"[^\s,`]+", n)]
+    if bad:
+        raise ToolError(f"signals must be call names without spaces, commas or backticks: {bad}")
+    base = [sys.executable, "-X", "utf8", "-I", "-B", str(script), "--out-dir", str(store),
+            "--kind", "documentation", "--field", a["field"]]
+    # A page already in the store keeps its folder: study_fetch renames a stored work's folder to any --name it
+    # is given, which would move a page other reports cite. name is used only when the title gives no folder name.
+    done = study(base + [a["url"]])
+    full = done.stdout + done.stderr
+    if done.returncode != 0 and "name" in a and "--name" in full:
+        done = study(base + ["--name", a["name"], a["url"]])
+        full = done.stdout + done.stderr
+    output = full[-4000:]
     if done.returncode != 0:
         raise ToolError(f"study_fetch exited {done.returncode}: {output}")
-    return {"exit": done.returncode, "sources": new, "output": output}
+    # The study script names the folder and the file it saved; other runs writing to the shared store
+    # at the same time never show up here.
+    root = store.resolve()
+    saved = re.search(r"^(?:Saved|Updated) (\S+) \([^)]*\) in:\r?\n  (.+?)\r?$", full, re.M)
+    # The file name, without the note the study script adds for a copy it checked against the record.
+    document = re.search(r"^  the study itself: (.+?)(?: \([^()\n]*, checked against the record[^\n]*\))?\r?$", full, re.M)
+    if not saved or not document:
+        raise ToolError(f"study_fetch saved no page to read: {output}")
+    folder = Path(saved.group(2)).resolve()
+    page = folder / document.group(1)
+    if not folder.is_relative_to(root) or not page.is_file():
+        raise ToolError(f"study_fetch reported a page outside the research store: {page}")
+    if names:
+        add_signals(folder / f"SUMMARY_{saved.group(1)}.md", names)
+    return {"exit": done.returncode, "sources": [page.relative_to(root).as_posix()], "output": output}
+
+
+def add_signals(summary: Path, names: list[str]) -> None:
+    """Add names to a summary's Signals line, keeping the names it already lists."""
+    try:
+        lines = summary.read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise ToolError(f"cannot read the page's summary to add signals: {error}") from None
+    at = next((i for i, line in enumerate(lines) if line.startswith("Signals:")), None)
+    listed = [] if at is None else [n.strip().strip("`") for n in lines[at][len("Signals:"):].split(",") if n.strip()]
+    line = "Signals: " + ", ".join(listed + [n for n in dict.fromkeys(names) if n not in listed])
+    if at is None:
+        lines += ["", line]
+    else:
+        lines[at] = line
+    summary.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def read_sections(a):
@@ -366,7 +424,7 @@ def analysis_chain(a):
         raise ToolError(f"cannot read the log: {error}") from None
     parts = ["<details>", "<summary>Analysis chain</summary>", ""]
     for number, call in enumerate(calls, 1):
-        state = "failed" if call.get("isError") else "ok"
+        state = "failed" if call.get("isError") else "ran, not ok" if call.get("ok") is False else "ok"
         parts += [f"{number}. `{call['tool']}` ({state}, {call['time']})", "",
                   "   ```json", "   " + json.dumps(call.get("arguments", {}), ensure_ascii=False), "   ```", "",
                   f"   Returned: {call.get('summary', '')}", ""]
@@ -388,11 +446,14 @@ def log_refusal(arguments):
             roots.append(json.loads(Path(arguments["plan"]).read_text(encoding="utf-8")).get("repo"))
         except (OSError, ValueError, AttributeError):
             pass
-    target = Path(path).resolve()
-    for root in roots:
-        if isinstance(root, str) and root and (target.is_relative_to(Path(root).resolve())
-                                               or target.parent.resolve().is_relative_to(Path(root).resolve())):
-            return f"refusing to write the log inside the reviewed folder: {path}"
+    try:
+        target = Path(path).resolve()
+        for root in roots:
+            if isinstance(root, str) and root and (target.is_relative_to(Path(root).resolve())
+                                                   or target.parent.resolve().is_relative_to(Path(root).resolve())):
+                return f"refusing to write the log inside the reviewed folder: {path}"
+    except (OSError, ValueError) as error:  # such as a NUL in repo: refuse the call, never end the server
+        return f"cannot check the log against the reviewed folder: {error}"
     return None
 
 
@@ -405,6 +466,9 @@ def record_call(name, arguments, result):
     entry = {"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "tool": name,
              "arguments": {k: v for k, v in arguments.items() if k != "log"},
              "isError": result.get("isError", False), "summary": text[:600]}
+    verdict = result.get("structuredContent", {}).get("ok")
+    if isinstance(verdict, bool):  # check_coverage's own answer, apart from whether the call ran
+        entry["ok"] = verdict
     try:
         with open(path, "a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -505,7 +569,13 @@ def serve(stdin, stdout) -> None:
         except ValueError:
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         else:
-            reply = respond(message)
+            try:
+                reply = respond(message)
+            except Exception as error:  # a fault outside a tool must not end the server either
+                log(f"request failed: {error!r}")
+                ident = message.get("id") if isinstance(message, dict) else None
+                reply = {"jsonrpc": "2.0", "id": ident if type(ident) in (str, int) else None,
+                         "error": {"code": -32603, "message": f"Internal error: {type(error).__name__}"}}
         if reply is not None:
             stdout.write(json.dumps(reply, ensure_ascii=False, separators=(",", ":")) + "\n")
             stdout.flush()

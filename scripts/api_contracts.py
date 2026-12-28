@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import html.parser
+import keyword
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -33,6 +34,15 @@ static_assert _Static_assert _Generic defined new delete operator template typen
 lambda assert and or not in is super this self base param begin process end until unless loop
 __attribute__ __declspec __has_include __typeof__ elseif
 """.split())
+# A language's own keywords, only in its files: Python's raise is a C library call, Rust's let (a, b) = ...
+# and match (x, y) are not calls.
+LANGUAGE_KEYWORDS = {
+    (".py", ".pyw"): frozenset(keyword.kwlist),
+    (".rs",): frozenset("""
+as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref
+return self Self static struct super trait true type unsafe use where while async await dyn
+""".split()),
+}
 DEFINE_WORDS = (r"def|function|func|fn|sub|class|struct|enum|union|interface|trait|type|typedef|macro|module|"
                 r"record|object|Function|Filter|proc|let|const|var|val|namespace|impl|protocol|extension")
 METHOD_WORDS = r"public|private|protected|internal|static|virtual|override|async|inline|export|abstract|final"
@@ -75,6 +85,7 @@ def calls(path: str, lines: list[str], spans) -> dict[str, list[int]]:
     """Names called on the given lines (all lines when spans is None), each with its line numbers."""
     found: dict[str, list[int]] = {}
     code_of = code_lines(path, lines)
+    skip = KEYWORDS.union(*(words for suffixes, words in LANGUAGE_KEYWORDS.items() if path.endswith(suffixes)))
     numbers = range(1, len(lines) + 1) if spans is None else [n for a, b in spans for n in range(a, b + 1)]
     for number in numbers:
         if not 1 <= number <= len(lines):
@@ -86,7 +97,7 @@ def calls(path: str, lines: list[str], spans) -> dict[str, list[int]]:
         if path.endswith(POWERSHELL):
             names += CMDLET.findall(code)
         for name in names:
-            if name in KEYWORDS or len(name) < 2:
+            if name in skip or len(name) < 2:
                 continue
             spots = found.setdefault(name, [])
             if number not in spots:
@@ -195,7 +206,9 @@ class _Sections(html.parser.HTMLParser):
             self.skip += 1
         if self.skip or (self.main_only and not self.in_main):
             return
-        if re.fullmatch(r"h[1-6]", tag):
+        # A definition term with an id, such as Sphinx's <dt id="any"> for one function, opens a section
+        # like a heading, so a citation names that function's entry and not the whole page.
+        if re.fullmatch(r"h[1-6]", tag) or (tag == "dt" and dict(attrs).get("id")):
             self.heading = {"id": dict(attrs).get("id") or "", "title": "", "parts": [], "tag": tag}
             self.sections.append(self.heading)
         elif tag in self.BLOCK:
@@ -286,6 +299,19 @@ def names_word(text: str, name: str) -> bool:
     return re.search(rf"(?<![\w$-]){re.escape(name)}(?![\w$-])", text) is not None
 
 
+def titles_code(title: str, name: str) -> bool:
+    """Whether a page title names the call as code, not as an ordinary word: the name is code-shaped (an
+    underscore, a digit or a capital after its first letter, as in CreateFileW), or the title follows it
+    with "(" or joins it to a qualifier with ".", "::" or "->". "Import any Linux distribution" does not
+    document any(); a page whose title says only a plain word needs a summary Signals line naming it."""
+    if not names_word(title, name):
+        return False
+    if re.search(r"[_\d]|.[A-Z]", name):
+        return True
+    n = re.escape(name)
+    return re.search(rf"(?<![\w$-]){n}\s*\(|(?:\.|::|->){n}(?![\w$-])", title) is not None
+
+
 def saved_sources(store: Path):
     """Every saved source file in the store that section_list() can read."""
     for path in sorted(store.rglob("*")):
@@ -319,20 +345,20 @@ def signals(folder: Path) -> list[str]:
 
 
 def about(store: Path, source: str, name: str) -> bool:
-    """Whether a saved source documents the name: it is under documentation/, and its title or a
-    SUMMARY Signals line in its folder names it."""
+    """Whether a saved source documents the name: it is under documentation/, and its title names it as
+    code or a SUMMARY Signals line in its folder names it."""
     try:
         path = resolve_source(store, source)
     except (OSError, ValueError):
         return False
     if not path.is_relative_to((store / "documentation").resolve()):
         return False
-    return names_word(page_title(path), name) or name in signals(path.parent)
+    return titles_code(page_title(path), name) or name in signals(path.parent)
 
 
 def resolve(names: list[str], store: Path) -> dict:
-    """For each name, the sections of saved documentation pages about it (by title or summary Signals
-    line) that name it, and the names no saved page documents yet."""
+    """For each name, the sections of saved documentation pages about it (a title naming it as code, or
+    a summary Signals line) that name it, and the names no saved page documents yet."""
     root = store.resolve()
     found: dict[str, list[dict]] = {name: [] for name in names}
     docs = root / "documentation"
@@ -348,7 +374,7 @@ def resolve(names: list[str], store: Path) -> dict:
                     continue
                 if listed is None:
                     listed = signals(path.parent)
-                if not (names_word(title, name) or name in listed):
+                if not (titles_code(title, name) or name in listed):
                     continue
                 rel = path.relative_to(root).as_posix()
                 for section in section_list(root, rel):

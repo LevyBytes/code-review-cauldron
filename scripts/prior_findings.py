@@ -23,6 +23,7 @@ request, one request at a time; nothing is written to GitHub or Git.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import subprocess
@@ -62,10 +63,29 @@ def run_gh(args: list[str]) -> bytes:
     return done.stdout
 
 
+CODE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]+`", re.S)
+# A line of bare links. Each blank belongs to one part of the pattern only, so a long line of links that
+# ends in other text is given up in one pass; "\s*\|?\s*" took exponential time on such a line.
+LINK_LINE = re.compile(r"(?m)^[ \t]*(?:\[[^\]\n]*\]\([^)\n]*\)[ \t]*(?:\|[ \t]*)?)+\r?$")
+
+
 def claim(body: str) -> str:
-    """A comment's text without HTML comments and collapsed details blocks, trimmed."""
+    """A comment's text without HTML comments, collapsed details blocks, review bots' badge images and
+    markup, or lines of bare links such as "[Dismiss](...) | [View](...)", trimmed. Markdown code, fenced
+    or in backticks, is kept as written, so List<String> and x<a && y>b survive."""
     text = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
     text = re.sub(r"<details>.*?</details>", "", text, flags=re.S)
+    kept: list[str] = []
+
+    def hold(match: re.Match) -> str:
+        kept.append(match.group(0))
+        return f"\0{len(kept) - 1}\0"
+
+    text = CODE.sub(hold, text.replace("\0", ""))
+    text = re.sub(r"</?(?:a|img|b|i|em|strong|code|pre|br|p|span|div|sub|sup)\b[^<>]*>", "", text)
+    text = html.unescape(text)
+    text = LINK_LINE.sub("", text)
+    text = re.sub(r"\0(\d+)\0", lambda match: kept[int(match.group(1))], text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:CLAIM_LIMIT]
 

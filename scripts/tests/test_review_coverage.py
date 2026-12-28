@@ -35,6 +35,45 @@ class Coverage(unittest.TestCase):
     def test_complete_record_passes(self):
         self.assertEqual(codes(REPORT), [])
 
+    def test_every_block_needs_behavior_and_traced(self):
+        plan = copy.deepcopy(PLAN)
+        plan["require_blocks"] = True
+        plan["files"][0]["blocks"] = ["4-9", "old:30-31"]
+        report = copy.deepcopy(REPORT)
+        self.assertEqual(codes(report, plan), ["unchecked_block", "unchecked_block"])
+        tried = [{"question": "edge-values", "case": "an empty list", "outcome": "returns None", "verdict": "holds"},
+                 {"question": "error-path", "case": "read() raises OSError", "outcome": "the retry is skipped",
+                  "verdict": "finding"}]
+        report["files"][0]["blocks"] = {
+            "4-9": {"behavior": "now returns None on empty input", "traced": " ", "tried": tried},
+            "old:30-31": {"behavior": "the retry is gone", "traced": "load(): no caller retries", "tried": tried}}
+        self.assertEqual(codes(report, plan), ["unchecked_block"])
+        report["files"][0]["blocks"]["4-9"]["traced"] = "parse() and its two callers; the error path returns early"
+        self.assertEqual(codes(report, plan), [])
+        plan["require_blocks"] = False
+        self.assertEqual(codes(REPORT, plan), [])
+
+    def test_every_block_is_attacked_with_two_questions(self):
+        plan = copy.deepcopy(PLAN)
+        plan["require_blocks"] = True
+        plan["files"][0]["blocks"] = ["4-9"]
+        good = {"question": "timeout", "case": "the reply arrives after 30 s", "outcome": "the job is kept",
+                "verdict": "pending"}
+        cases = {
+            "missing": None,
+            "one case": [good],
+            "same question twice": [good, dict(good, case="after 31 s")],
+            "unknown question": [good, dict(good, question="vibes")],
+            "no outcome": [good, dict(good, question="repetition", outcome="")],
+            "bad verdict": [good, dict(good, question="repetition", verdict="fine")],
+        }
+        for label, tried in cases.items():
+            report = copy.deepcopy(REPORT)
+            report["files"][0]["blocks"] = {"4-9": {"behavior": "b", "traced": "t", "tried": tried}}
+            self.assertEqual(codes(report, plan), ["untried_block"], label)
+        report["files"][0]["blocks"]["4-9"]["tried"] = [good, dict(good, question="repetition")]
+        self.assertEqual(codes(report, plan), [])
+
     def test_missing_duplicate_and_unknown_files(self):
         report = copy.deepcopy(REPORT)
         report["files"] = [report["files"][0], report["files"][0], {"path": "x.go", "status": "added", "state": "reviewed"}]
