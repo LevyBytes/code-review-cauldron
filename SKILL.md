@@ -1,10 +1,10 @@
 ---
 name: code-review-cauldron
 description: "Use when reviewing code changes, pull requests, commits, branch comparisons or whole folders for defects: picking files with read-only Git, matching each file to its language or format rule pages, planning and grouping the review, judging what to flag, tracing behavior changes, and writing a findings report with coverage, a pull request description or a compliance check; also for answering questions about a change and drafting its changelog, docs or labels. Rule pages copy Open Code Review's rules word for word for application, mobile, functional, scientific and systems languages, GPU kernels and shaders, web templates, SQL and schemas, build manifests, infrastructure and CI, shell scripts, smart contracts, hardware description languages and localization files, and the method follows Open Code Review's and PR-Agent's copied prompts plus adapted tracing, fact-checking and cross-language checks. Not for running linters or test suites, fixing code without a review, or security testing of live systems."
-license: Apache-2.0
+license: MIT OR Apache-2.0
 compatibility: "The planner, coverage checker and MCP server need Python 3.12 or newer and only its standard library; change reviews also need Git. Reading the pages needs no runtime or network access."
 metadata:
-  last-updated: "2026-12-17"
+  last-updated: "2026-12-28"
 ---
 
 # Context Router
